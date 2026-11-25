@@ -2739,6 +2739,9 @@ body.tw-app.tw-app--videos .tw-shell {
 	border-radius: 14px;
 	background: rgba(238, 250, 246, 0.4);
 }
+.tw-editor-shell .tw-thumb-copy-fields input[type="text"] {
+	border-radius: 10px;
+}
 .tw-editor-shell .tw-thumb-style-preview {
 	border-radius: 12px;
 }
@@ -2786,6 +2789,20 @@ body.tw-app.tw-app--videos .tw-shell {
 	border-radius: 12px;
 	background: var(--tw-panel-muted);
 	padding: 14px;
+}
+
+.tw-editor-shell .tw-thumb-gen-options {
+	gap: 16px 24px;
+}
+
+.tw-editor-shell .tw-thumb-compare {
+	border-color: rgba(15, 122, 108, 0.28);
+	border-radius: 12px;
+	background: rgba(238, 250, 246, 0.4);
+}
+
+.tw-editor-shell .tw-thumb-compare-item figcaption {
+	color: var(--tw-muted);
 }
 
 .tw-editor-shell .tw-tweak {

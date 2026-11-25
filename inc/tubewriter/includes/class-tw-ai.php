@@ -597,6 +597,145 @@ TXT;
 	}
 
 	/**
+	 * Pull Line 1 / Line 2 / game name out of a saved brief.
+	 *
+	 * @param string $description
+	 * @return array{line_1: string, line_2: string, game_name: string}
+	 */
+	public static function parse_thumb_brief_facts( $description ) {
+		$description = (string) $description;
+		$line1       = '';
+		$line2       = '';
+		$game        = '';
+		if ( preg_match( '/Line 1:\s*([^\n]+)/i', $description, $m ) ) {
+			$line1 = trim( (string) $m[1] );
+		}
+		if ( preg_match( '/Line 2:\s*([^\n]+)/i', $description, $m ) ) {
+			$line2 = trim( (string) $m[1] );
+		}
+		if ( preg_match( '/authentic official\s+(.+?)\s+logo/i', $description, $m ) ) {
+			$game = trim( (string) $m[1], " \t." );
+		}
+		return array(
+			'line_1'    => $line1,
+			'line_2'    => $line2,
+			'game_name' => $game,
+		);
+	}
+
+	/**
+	 * Force Line 1 / Line 2 / game name into a brief (editor fields are source of truth).
+	 *
+	 * @param string $description
+	 * @param string $line1
+	 * @param string $line2
+	 * @param string $game
+	 * @return string
+	 */
+	public static function apply_thumb_facts_to_brief( $description, $line1 = '', $line2 = '', $game = '' ) {
+		$description = (string) $description;
+		$line1       = self::normalize_thumb_line( $line1 );
+		$line2       = self::normalize_thumb_line( $line2 );
+		$game        = trim( preg_replace( '/\s+/', ' ', TW_Validator::clean_text( (string) $game ) ) );
+		$game        = preg_replace( '/\s+(transparent\s+png\s+)?logo$/i', '', $game );
+		$game        = trim( (string) $game, " ." );
+
+		if ( '' !== $line1 ) {
+			if ( preg_match( '/Line 1:\s*[^\n]*/i', $description ) ) {
+				$description = preg_replace( '/Line 1:\s*[^\n]*/i', 'Line 1: ' . $line1, $description, 1 );
+			} else {
+				$description = rtrim( $description ) . "\n\nLine 1: " . $line1;
+			}
+		}
+		if ( '' !== $line2 ) {
+			if ( preg_match( '/Line 2:\s*[^\n]*/i', $description ) ) {
+				$description = preg_replace( '/Line 2:\s*[^\n]*/i', 'Line 2: ' . $line2, $description, 1 );
+			} else {
+				$description = rtrim( $description ) . "\n\nLine 2: " . $line2;
+			}
+		}
+		if ( '' !== $game ) {
+			if ( preg_match( '/authentic official\s+.+?\s+logo/i', $description ) ) {
+				$description = preg_replace(
+					'/authentic official\s+.+?\s+logo/i',
+					'authentic official ' . $game . ' logo',
+					$description,
+					1
+				);
+			}
+		}
+		return $description;
+	}
+
+	/**
+	 * @param string $text
+	 * @return string
+	 */
+	public static function normalize_thumb_line( $text ) {
+		$text = trim( (string) $text, " \t." );
+		$text = preg_replace( '/\s+/', ' ', TW_Validator::clean_text( $text ) );
+		$text = trim( (string) $text, " \t." );
+		if ( '' === $text ) {
+			return '';
+		}
+		if ( function_exists( 'mb_strtoupper' ) ) {
+			return mb_strtoupper( $text, 'UTF-8' );
+		}
+		return strtoupper( $text );
+	}
+
+	/**
+	 * Per-user remembered game names for autocomplete (newest first).
+	 *
+	 * @return array<int, string>
+	 */
+	public static function thumb_games() {
+		$list = TW_Store::get( 'thumb_games', array() );
+		if ( ! is_array( $list ) ) {
+			return array();
+		}
+		$out = array();
+		foreach ( $list as $name ) {
+			$name = trim( (string) $name );
+			if ( '' === $name ) {
+				continue;
+			}
+			$out[] = $name;
+		}
+		return array_values( array_unique( $out ) );
+	}
+
+	/**
+	 * Remember a game name for this user's autocomplete list.
+	 *
+	 * @param string $name
+	 * @return array<int, string> Updated list.
+	 */
+	public static function remember_thumb_game( $name ) {
+		$name = trim( preg_replace( '/\s+/', ' ', TW_Validator::clean_text( (string) $name ) ) );
+		$name = preg_replace( '/\s+(transparent\s+png\s+)?logo$/i', '', $name );
+		$name = trim( (string) $name, " ." );
+		$list = self::thumb_games();
+		if ( '' === $name ) {
+			return $list;
+		}
+		$lower = function_exists( 'mb_strtolower' ) ? mb_strtolower( $name, 'UTF-8' ) : strtolower( $name );
+		$kept  = array( $name );
+		foreach ( $list as $existing ) {
+			$cmp = function_exists( 'mb_strtolower' ) ? mb_strtolower( $existing, 'UTF-8' ) : strtolower( $existing );
+			if ( $cmp === $lower ) {
+				continue;
+			}
+			$kept[] = $existing;
+			if ( count( $kept ) >= 40 ) {
+				break;
+			}
+		}
+		TW_Store::set( 'thumb_games', $kept );
+		return $kept;
+	}
+
+	/**
 	 * Bake (or replace) the Headline Typography color/effect sentence in a brief.
 	 *
 	 * @param string $description
@@ -651,11 +790,11 @@ TXT;
 		$body  = trim( (string) ( $pkg['body'] ?? '' ) );
 		$shot_count = count( $images );
 		if ( $shot_count > 1 ) {
-			$shots = 'Two inspiration screenshots are attached, in order. Image 1 is always the full-frame background photo. Image 2 is always the picture-in-picture photo. Never swap them. Never set inset to "No inset". Keep Image 1 wide — do not describe a zoomed crop that cuts off the sides. base_imagery must name the actual characters and moment visible in Image 1 so the render can preserve them (faces, outfits, poses). inset describes Image 2 only. Do not invent a new foreground hero. Inspect the lower left of Image 1. Keep a creator-avatar overlay only if one is already drawn there. If that corner is empty gameplay, composition must say channel logo only. Never invent a bald man, anime commander, or mascot. Exactly one game logo. Keep custom graphics ~100-150px inside every edge. Headline stays huge.';
+			$shots = 'Two inspiration screenshots are attached, in order. Image 1 is always the full-frame background photo. Image 2 is always the picture-in-picture photo. Never swap them. Never set inset to "No inset". Keep Image 1 wide — do not describe a zoomed crop that cuts off the sides. base_imagery must name the actual characters and moment visible in Image 1 so the render can preserve them (faces, outfits, poses), plus the combat focus and any energy/fire/plasma/atmosphere already present. inset describes Image 2 only. Do not invent a new foreground hero. Inspect the lower left of Image 1. Keep a creator-avatar overlay only if one is already drawn there. If that corner is empty gameplay, composition must say channel logo only. Never invent a bald man, anime commander, or mascot. Exactly one game logo. Keep custom graphics ~100-150px inside every edge. Headline stays huge.';
 		} elseif ( 1 === $shot_count ) {
-			$shots = 'Only one screenshot is attached. It is the full-frame main background. Keep it wide — do not describe a zoomed crop that cuts off the sides. Set inset to "No inset". base_imagery must name the actual characters and moment visible in Image 1 so the render can preserve them. Do not invent a new foreground hero. Inspect the lower left. Keep a creator-avatar overlay only if one is already drawn there. If that corner is empty gameplay, composition must say channel logo only. Never invent a bald man, anime commander, or mascot. Exactly one game logo. Keep custom graphics ~100-150px inside every edge. Headline stays huge.';
+			$shots = 'Only one screenshot is attached. It is the full-frame main background. Keep it wide — do not describe a zoomed crop that cuts off the sides. Set inset to "No inset". base_imagery must name the actual characters and moment visible in Image 1 so the render can preserve them, plus the combat focus and any energy/fire/plasma/atmosphere already present. Do not invent a new foreground hero. Inspect the lower left. Keep a creator-avatar overlay only if one is already drawn there. If that corner is empty gameplay, composition must say channel logo only. Never invent a bald man, anime commander, or mascot. Exactly one game logo. Keep custom graphics ~100-150px inside every edge. Headline stays huge.';
 		} else {
-			$shots = 'No screenshots are attached. Invent the full-bleed gameplay background from the draft title, description, transcript and timestamps. Set inset to "No inset". base_imagery must describe a vivid scene that fits this video. Lower left is channel logo only. Never invent an avatar. Exactly one game logo. Keep custom graphics ~100-150px inside every edge.';
+			$shots = 'No screenshots are attached. Invent the full-bleed gameplay background from the draft title, description, transcript and timestamps. Set inset to "No inset". base_imagery must describe a vivid AAA-promotional scene that fits this video. Lower left is channel logo only. Never invent an avatar. Exactly one game logo. Keep custom graphics ~100-150px inside every edge.';
 		}
 		$user  = "DRAFT TITLE: " . ( $title !== '' ? $title : ( $input['current_title'] ?: '(none)' ) ) . "\n\n"
 			. "DRAFT DESCRIPTION BODY:\n" . ( $body !== '' ? mb_substr( $body, 0, 2500 ) : '(empty)' ) . "\n\n"
@@ -690,9 +829,13 @@ TXT;
 		if ( is_wp_error( $desc ) ) {
 			return $desc;
 		}
+		$facts = self::parse_thumb_brief_facts( $desc );
 		return array(
 			'description' => $desc,
 			'thumb_style' => $resolved,
+			'line_1'      => $facts['line_1'],
+			'line_2'      => $facts['line_2'],
+			'game_name'   => $facts['game_name'],
 		);
 	}
 
@@ -748,21 +891,21 @@ TXT;
 		}
 
 		if ( $shot_count > 1 ) {
-			$roles   = "MODE A — SCREENSHOT POLISH. Image 1 is the full-frame background photo. Image 2 is only the picture-in-picture card. Never swap them. Keep Image 1's left and right sides visible — do not zoom-crop the background.\n\n";
-			$subject = "Photoshop-grade Image 1 as the main background. Keep every character in that shot: same faces, skin, hair, bodies, clothes, gear, poses, camera, weapons, environment. Do not replace anyone with a lookalike. Do not repaint into a new illustration. Do not invent a new foreground hero.\n\n";
+			$roles   = "MODE A — CINEMATIC SCREENSHOT ENHANCEMENT. Image 1 is the full-frame background photo. Image 2 is only the picture-in-picture card. Never swap them. Keep Image 1's left and right sides visible — do not zoom-crop the background.\n\n";
+			$subject = "Cinematically enhance Image 1 as the main background to AAA promotional quality. Keep every character in that shot: same faces, skin, hair, bodies, clothes, gear, poses, camera, weapons, environment. Relight, grade, and punch up existing combat effects aggressively — do not leave a flat raw capture. Do not replace anyone with a lookalike. Do not invent a new foreground hero or a different battle.\n\n";
 			$lower   = "Inspect the lower-left of Image 1. If an illustrated creator avatar is already drawn there, keep that exact face, outfit, colors, mascot, and pose. If that corner is empty gameplay, channel logo ONLY. Never invent a bald cartoon man, anime commander, cat, mascot, or armored portrait from memory.\n\n";
 		} elseif ( 1 === $shot_count ) {
-			$roles   = "MODE A — SCREENSHOT POLISH. Only Image 1 is attached. It is the full-frame main background. No picture-in-picture. Keep its left and right sides visible — do not zoom-crop.\n\n";
-			$subject = "Photoshop-grade Image 1 as the main background. Keep every character in that shot: same faces, skin, hair, bodies, clothes, gear, poses, camera, weapons, environment. Do not replace anyone with a lookalike. Do not repaint into a new illustration. Do not invent a new foreground hero.\n\n";
+			$roles   = "MODE A — CINEMATIC SCREENSHOT ENHANCEMENT. Only Image 1 is attached. It is the full-frame main background. No picture-in-picture. Keep its left and right sides visible — do not zoom-crop.\n\n";
+			$subject = "Cinematically enhance Image 1 as the main background to AAA promotional quality. Keep every character in that shot: same faces, skin, hair, bodies, clothes, gear, poses, camera, weapons, environment. Relight, grade, and punch up existing combat effects aggressively — do not leave a flat raw capture. Do not replace anyone with a lookalike. Do not invent a new foreground hero or a different battle.\n\n";
 			$lower   = "Inspect the lower-left of Image 1. If an illustrated creator avatar is already drawn there, keep that exact face, outfit, colors, mascot, and pose. If that corner is empty gameplay, channel logo ONLY. Never invent a bald cartoon man, anime commander, cat, mascot, or armored portrait from memory.\n\n";
 		} else {
 			$roles   = "MODE B — GENERATED SCENE. No screenshots are attached. Paint the full-bleed main background from the Base Imagery below. No picture-in-picture.\n\n";
-			$subject = "Invent the main background from Base Imagery. Match the game and moment in the brief.\n\n";
+			$subject = "Invent the main background from Base Imagery as AAA promotional key art. Match the game and moment in the brief.\n\n";
 			$lower   = "Lower left is channel logo only. Do not invent a face, anime figure, cat, or mascot.\n\n";
 		}
 
 		return "7. Custom 16:9 Thumbnail Concept\n"
-			. "Canvas: 1920x1080. Exact 16:9 widescreen. No black bars. When a screenshot is attached, Photoshop-grade it and keep every character recognizable. SAFE ZONE: custom graphics stay ~100-150px from every edge (prefer ~150px for the headline). Leave breathing room on the left and right. Never crop a word. Flush edges are a failed thumbnail. About three dominant elements. Headline stays huge — never shrink it to fix crowding.\n"
+			. "Canvas: 1920x1080. Exact 16:9 widescreen. No black bars. When a screenshot is attached, cinematically enhance it to AAA promotional quality and keep every character recognizable. SAFE ZONE: custom graphics stay ~100-150px from every edge (prefer ~150px for the headline). Leave breathing room on the left and right. Never crop a word. Flush edges are a failed thumbnail. About three dominant elements. Headline stays huge — never shrink it to fix crowding.\n"
 			. "\n"
 			. $roles
 			. 'Composition Style: ' . $composition . "\n"
@@ -817,6 +960,56 @@ TXT;
 	}
 
 	/**
+	 * Clamp cinematic enhancement intensity to 1–5 (default Level 4 — AAA Promotional).
+	 *
+	 * @param mixed $level
+	 * @return int
+	 */
+	public static function normalize_enhance_intensity( $level ) {
+		$level = (int) $level;
+		if ( $level < 1 || $level > 5 ) {
+			$level = (int) TW_Settings::get( 'thumb_enhance_intensity' );
+		}
+		if ( $level < 1 || $level > 5 ) {
+			$level = 4;
+		}
+		return $level;
+	}
+
+	/**
+	 * Per-request intensity block for the image model. Levels are illustrative focus,
+	 * not measured slider values.
+	 *
+	 * @param int $level 1–5
+	 * @return string
+	 */
+	public static function enhance_intensity_block( $level ) {
+		$level = self::normalize_enhance_intensity( $level );
+		$labels = array(
+			1 => 'Natural — basic exposure correction and mild contrast only.',
+			2 => 'Enhanced — noticeable saturation, clarity, and localized lighting.',
+			3 => 'Cinematic — strong color grading, subject separation, energy effects, directional light.',
+			4 => 'AAA Promotional — aggressive cinematic relighting, rich selective color, metallic texture punch, dramatic atmosphere, premium depth. Default for Gregatron Games-style thumbs.',
+			5 => 'Maximum Thumbnail Punch — highly stylized promotional treatment: intense but controlled colors, strong subject lighting, dramatic contrast, maximum mobile readability. Prefer for boss fights, explosions, desperate survival, major achievements.',
+		);
+		$focus = array(
+			1 => 'Subject lighting ~40%. Color separation ~30%. Global saturation ~10%. Background blur ~0%.',
+			2 => 'Subject lighting ~60%. Color separation ~50%. Selective vibrancy ~45%. Texture clarity ~40%. Global saturation ~15%.',
+			3 => 'Subject lighting ~75%. Color separation ~70%. Cinematic contrast ~70%. Selective vibrancy ~65%. Combat effects ~60%. Texture ~55%. Atmosphere ~45%. Global saturation ~20%. Background blur ~5%.',
+			4 => 'Subject lighting ~90%. Color separation ~85%. Cinematic contrast ~85%. Selective vibrancy ~80%. Combat effect enhancement ~75%. Texture clarity ~70%. Atmospheric enhancement ~60%. Global saturation ~30% (keep selective higher). Background blur ~10% — prefer lighting/atmosphere depth over mushy blur.',
+			5 => 'Push every Level-4 target harder while staying controlled: richer selective color, hotter subject light, stronger effect bloom, clearer foreground texture. Still preserve characters, camera, and story. Still avoid neon radioactive filters and crushed-black mush.',
+		);
+		return "ENHANCEMENT INTENSITY — Level {$level}/5: {$labels[ $level ]}\n"
+			. "Creative focus (illustrative, not measured settings): {$focus[ $level ]}\n"
+			. "Starting-point ranges (adapt to histogram/scene; do not max every knob blindly): "
+			. "global exposure 0 to +0.30 EV; primary subject +0.20 to +0.65 EV; contrast +15% to +30%; "
+			. "global sat +5% to +15%; selective subject sat +15% to +35%; vibrance +20% to +40%; "
+			. "local clarity +15% to +30%; texture +10% to +25%; background sat 0% to -15% when needed; "
+			. "subtle vignette ~5% to 12%; adaptive edge-aware sharpen. Prevent clipping, crushed shadows, unnatural neon, and excessive glow.\n"
+			. 'Apply cinematic enhancement to gameplay (and PiP) before typography and branding. Do not grade the headline, channel logo, or game logo.';
+	}
+
+	/**
 	 * Create a 16:9 thumbnail image from the approved brief and optional screenshots.
 	 * Editor Gemini/ChatGPT picker chooses the image family when $provider is set;
 	 * otherwise Settings > image provider is used.
@@ -826,9 +1019,10 @@ TXT;
 	 * @param array  $logos      Corner logo files for post-compose.
 	 * @param string $provider   Optional editor text provider (openai|gemini).
 	 * @param array  $style      Optional headline style request; rewrites brief typography when set.
+	 * @param int    $intensity  Cinematic enhancement level 1–5 (0 = site default).
 	 * @return array{mime: string, data: string}|WP_Error
 	 */
-	public static function generate_thumbnail( $description, array $images, array $logos = array(), $provider = '', array $style = array() ) {
+	public static function generate_thumbnail( $description, array $images, array $logos = array(), $provider = '', array $style = array(), $intensity = 0 ) {
 		$description = trim( (string) $description );
 		if ( '' === $description ) {
 			return new WP_Error( 'tw_ai', 'Approve or write a thumbnail description first.' );
@@ -845,7 +1039,7 @@ TXT;
 
 		// Screenshots only go to the image model. Corner logos are pasted in code
 		// afterward at fixed safe insets so we never get a doubled "photo frame".
-		$prompt   = self::render_prompt( $description, count( $images ), $logos );
+		$prompt   = self::render_prompt( $description, count( $images ), $logos, $intensity );
 		$family   = '' !== trim( (string) $provider )
 			? self::text_provider( $provider )
 			: TW_Settings::get( 'image_provider' );
@@ -1049,19 +1243,28 @@ TXT;
 		return '1536x864';
 	}
 
-	/** Standing render instructions + the approved per-video brief. */
-	private static function render_prompt( $description, $shot_count, array $logos = array() ) {
+	/**
+	 * Standing render instructions + the approved per-video brief.
+	 *
+	 * @param string $description
+	 * @param int    $shot_count
+	 * @param array  $logos
+	 * @param int    $intensity 0 = site default.
+	 * @return string
+	 */
+	private static function render_prompt( $description, $shot_count, array $logos = array(), $intensity = 0 ) {
 		$standing   = trim( (string) TW_Settings::prompt_for_ai( 'thumb_render_prompt' ) );
 		$shot_count = (int) $shot_count;
 		$logo_block = self::logo_block( $shot_count, $logos );
 		$has_logos  = ( '' !== $logo_block );
+		$intensity  = self::normalize_enhance_intensity( $intensity );
 
 		if ( $shot_count > 1 ) {
-			$shots = 'MODE A. Two reference screenshots are attached as shot1.png then shot2.png. Photoshop-grade ONLY — the finished card must still look like those photos. Keep every character from shot1 (faces, outfits, poses, silhouettes); do not replace them with lookalikes. shot1/Image 1 = ONE full-frame background (keep left and right sides; do not zoom-crop). shot2/Image 2 = distinct PiP card (~20-30% width), thin 2-6px accent border, usually upper-right. Never swap them. Never blend Image 2 into the background. Do not invent a hero or avatar. Headline stays huge, ~100-150px in.';
+			$shots = 'MODE A. Two reference screenshots are attached as shot1.png then shot2.png. Cinematically enhance BOTH shots to AAA promotional quality — the finished card must still be those photos, not a redesign. Keep every character from shot1 (faces, outfits, poses, silhouettes); do not replace them with lookalikes. Relight, selectively grade, and punch up existing combat/atmosphere before adding type. shot1/Image 1 = ONE full-frame background (keep left and right sides; do not zoom-crop). shot2/Image 2 = distinct PiP card (~20-30% width) with the same enhancement pass, thin 2-6px accent border, usually upper-right. Never swap them. Never blend Image 2 into the background. Do not invent a hero or avatar. Headline stays huge, ~100-150px in.';
 		} elseif ( 1 === $shot_count ) {
-			$shots = 'MODE A. One reference screenshot is attached as shot1.png. Photoshop-grade ONLY — keep it recognizable. Keep every character from the shot (faces, outfits, poses); do not replace them with lookalikes. It is ONE full-frame background (keep left and right sides; do not zoom-crop). No picture-in-picture. Do not invent a hero or avatar. Headline stays huge, ~100-150px in.';
+			$shots = 'MODE A. One reference screenshot is attached as shot1.png. Cinematically enhance it to AAA promotional quality while keeping it recognizable as that shot. Keep every character (faces, outfits, poses); do not replace them with lookalikes. Relight, selectively grade, and punch up existing combat/atmosphere before adding type. It is ONE full-frame background (keep left and right sides; do not zoom-crop). No picture-in-picture. Do not invent a hero or avatar. Headline stays huge, ~100-150px in.';
 		} else {
-			$shots = 'MODE B. No screenshots are attached. Invent ONE full-bleed gameplay background from the brief. No picture-in-picture. Headline stays huge, ~100-150px in. Do not invent an avatar.';
+			$shots = 'MODE B. No screenshots are attached. Invent ONE full-bleed gameplay background from the brief as AAA promotional key art. No picture-in-picture. Headline stays huge, ~100-150px in. Do not invent an avatar.';
 		}
 		if ( $has_logos ) {
 			$shots .= ' Do not paint channel/game logos — the app pastes those later. Leave those corners empty.';
@@ -1074,9 +1277,10 @@ TXT;
 			? 'Paint on a 1536x1024 canvas. The top and bottom are then trimmed and the picture is saved at 1920x1080, which is 16:9. Keep every graphic at least 180px inside this taller canvas so the trim still leaves ~100-150px padding on the final 16:9 frame. Leave empty gameplay on the left and right.'
 			: 'Paint on a ' . $size . ' canvas. That is exact 16:9. It is saved at 1920x1080. Keep every graphic ~100-150px from every edge. Prefer about 150px for the headline. Leave empty gameplay breathing room on the left and right.';
 		$edge_safe = $has_logos
-			? '[FINAL CHECK] Screenshot characters preserved. One continuous background to the rim. No doubled photo frame. No zoom-cropped sides. Huge headline. Custom graphics ~100-150px inset. Do not paint corner logos — leave those corners empty for the app. Readable at mobile size.'
-			: '[FINAL CHECK] Screenshot characters preserved. One continuous background to the rim. No doubled photo frame. No zoom-cropped sides. Huge headline. Channel logo, game logo, and inset ~100-150px inset. Exactly one of each logo. Readable at mobile size.';
+			? '[FINAL CHECK] Gameplay looks expensive and dimensional, not a flat raw screenshot. Screenshot characters preserved. One continuous background to the rim. No doubled photo frame. No zoom-cropped sides. Huge headline. Custom graphics ~100-150px inset. Do not paint corner logos — leave those corners empty for the app. Readable at mobile size.'
+			: '[FINAL CHECK] Gameplay looks expensive and dimensional, not a flat raw screenshot. Screenshot characters preserved. One continuous background to the rim. No doubled photo frame. No zoom-cropped sides. Huge headline. Channel logo, game logo, and inset ~100-150px inset. Exactly one of each logo. Readable at mobile size.';
 		return $standing . "\n\n"
+			. self::enhance_intensity_block( $intensity ) . "\n\n"
 			. $frame . " Keep every letter inside its content box. Do not clip a letter.\n\n"
 			. $shots . "\n\n"
 			. "APPROVED THUMBNAIL BRIEF:\n" . trim( (string) $description )

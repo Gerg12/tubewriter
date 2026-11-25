@@ -286,6 +286,10 @@ window.TWAjax = window.TWAjax || {
 		thumbStylePreviewMeta: $('tw-thumb-style-preview-meta'),
 		thumbStyleCycle: $('tw-thumb-style-cycle'),
 		thumbStyleCustom: $('tw-thumb-style-custom'),
+		thumbLine1: $('tw-thumb-line1'),
+		thumbLine2: $('tw-thumb-line2'),
+		thumbGame: $('tw-thumb-game'),
+		thumbGameList: $('tw-thumb-game-list'),
 		plSelect: $('tw-pl-select'), plRough: $('tw-pl-rough'), plTitle: $('tw-pl-title'),
 		plDesc: $('tw-pl-desc'), plPrivacy: $('tw-pl-privacy'),
 		schedDate: $('tw-sched-date'), schedTime: $('tw-sched-time'),
@@ -2238,6 +2242,25 @@ window.TWAjax = window.TWAjax || {
 		}
 	}
 
+	function showThumbCompare(finishedUrl) {
+		var compare = $('tw-thumb-compare');
+		var before = $('tw-thumb-compare-before');
+		var after = $('tw-thumb-compare-after');
+		if (!compare || !before || !after) {
+			return;
+		}
+		var source = S.shots[0] && S.shots[0].url ? S.shots[0].url : '';
+		if (!source || !finishedUrl) {
+			compare.hidden = true;
+			before.removeAttribute('src');
+			after.removeAttribute('src');
+			return;
+		}
+		before.src = source;
+		after.src = finishedUrl;
+		compare.hidden = false;
+	}
+
 	function showThumbResult(url) {
 		if (!el.thumbResult || !url) {
 			return;
@@ -2245,6 +2268,7 @@ window.TWAjax = window.TWAjax || {
 		el.thumbResult.hidden = false;
 		el.thumbPreview.src = url;
 		saved.thumb_url = url;
+		showThumbCompare(url);
 		if (el.thumbDownload) {
 			el.thumbDownload.href = url;
 			var stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
@@ -2267,6 +2291,7 @@ window.TWAjax = window.TWAjax || {
 		if (el.thumbDownload) {
 			el.thumbDownload.href = '#';
 		}
+		showThumbCompare('');
 		saved.thumb_url = '';
 		saved.thumb_generated = 0;
 		saved.thumb_uploaded = 0;
@@ -2505,6 +2530,111 @@ window.TWAjax = window.TWAjax || {
 		return { color: fill, textShadow: layers.join(', ') };
 	}
 
+	function thumbCopyLine1() {
+		return el.thumbLine1 ? String(el.thumbLine1.value || '').trim() : '';
+	}
+
+	function thumbCopyLine2() {
+		return el.thumbLine2 ? String(el.thumbLine2.value || '').trim() : '';
+	}
+
+	function thumbCopyGame() {
+		return el.thumbGame ? String(el.thumbGame.value || '').trim() : '';
+	}
+
+	function parseThumbBriefFacts(text) {
+		text = String(text || '');
+		var m1 = text.match(/Line 1:\s*([^\n]+)/i);
+		var m2 = text.match(/Line 2:\s*([^\n]+)/i);
+		var mg = text.match(/authentic official\s+(.+?)\s+logo/i);
+		return {
+			line1: m1 ? m1[1].trim() : '',
+			line2: m2 ? m2[1].trim() : '',
+			game: mg ? mg[1].trim().replace(/[.\s]+$/, '') : ''
+		};
+	}
+
+	function setThumbCopyFields(line1, line2, game, syncBrief) {
+		if (el.thumbLine1 && line1 != null) {
+			el.thumbLine1.value = String(line1 || '');
+		}
+		if (el.thumbLine2 && line2 != null) {
+			el.thumbLine2.value = String(line2 || '');
+		}
+		if (el.thumbGame && game != null) {
+			el.thumbGame.value = String(game || '');
+		}
+		if (syncBrief !== false) {
+			syncThumbFactsIntoBrief();
+		}
+		refreshThumbStylePreview();
+	}
+
+	function syncThumbFactsIntoBrief() {
+		if (!el.thumbDesc) {
+			return;
+		}
+		var text = el.thumbDesc.value || '';
+		var line1 = thumbCopyLine1().toUpperCase();
+		var line2 = thumbCopyLine2().toUpperCase();
+		var game = thumbCopyGame();
+		if (!text.trim()) {
+			return;
+		}
+		if (line1) {
+			if (/Line 1:\s*[^\n]*/i.test(text)) {
+				text = text.replace(/Line 1:\s*[^\n]*/i, 'Line 1: ' + line1);
+			} else {
+				text = text.replace(/\s*$/, '') + '\n\nLine 1: ' + line1;
+			}
+		}
+		if (line2) {
+			if (/Line 2:\s*[^\n]*/i.test(text)) {
+				text = text.replace(/Line 2:\s*[^\n]*/i, 'Line 2: ' + line2);
+			} else {
+				text = text.replace(/\s*$/, '') + '\n\nLine 2: ' + line2;
+			}
+		}
+		if (game) {
+			if (/authentic official\s+.+?\s+logo/i.test(text)) {
+				text = text.replace(/authentic official\s+.+?\s+logo/i, 'authentic official ' + game + ' logo');
+			}
+		}
+		el.thumbDesc.value = text;
+	}
+
+	function fillThumbGameList(games) {
+		if (!el.thumbGameList) {
+			return;
+		}
+		var list = Array.isArray(games) ? games : ((typeof TW !== 'undefined' && TW.thumbGames) ? TW.thumbGames : []);
+		el.thumbGameList.innerHTML = '';
+		list.forEach(function (name) {
+			if (!name) {
+				return;
+			}
+			var opt = document.createElement('option');
+			opt.value = String(name);
+			el.thumbGameList.appendChild(opt);
+		});
+		if (typeof TW !== 'undefined') {
+			TW.thumbGames = list.slice();
+		}
+	}
+
+	function rememberThumbGameLocal(name) {
+		name = String(name || '').trim();
+		if (!name || typeof TW === 'undefined') {
+			return;
+		}
+		var list = Array.isArray(TW.thumbGames) ? TW.thumbGames.slice() : [];
+		var lower = name.toLowerCase();
+		list = list.filter(function (n) { return String(n).toLowerCase() !== lower; });
+		list.unshift(name);
+		TW.thumbGames = list.slice(0, 40);
+		fillThumbGameList(TW.thumbGames);
+	}
+
 	function paintThumbStylePreview(pack) {
 		if (!el.thumbStylePreviewL1 || !pack) {
 			return;
@@ -2515,16 +2645,8 @@ window.TWAjax = window.TWAjax || {
 		el.thumbStylePreviewL1.style.textShadow = l1.textShadow;
 		el.thumbStylePreviewL2.style.color = l2.color;
 		el.thumbStylePreviewL2.style.textShadow = l2.textShadow;
-		if (el.thumbDesc && el.thumbDesc.value) {
-			var m1 = el.thumbDesc.value.match(/Line 1:\s*([^\n]+)/i);
-			var m2 = el.thumbDesc.value.match(/Line 2:\s*([^\n]+)/i);
-			if (m1 && m1[1].trim()) {
-				el.thumbStylePreviewL1.textContent = m1[1].trim();
-			}
-			if (m2 && m2[1].trim()) {
-				el.thumbStylePreviewL2.textContent = m2[1].trim();
-			}
-		}
+		el.thumbStylePreviewL1.textContent = thumbCopyLine1() || 'TITLE LINE';
+		el.thumbStylePreviewL2.textContent = thumbCopyLine2() || 'SUBTITLE LINE';
 		if (el.thumbStylePreviewMeta) {
 			el.thumbStylePreviewMeta.textContent = pack.auto
 				? 'Next Write uses: ' + pack.label + (pack.why ? ' — ' + pack.why : '')
@@ -2555,7 +2677,10 @@ window.TWAjax = window.TWAjax || {
 			thumb_style_line2: thumbColorValue(el.thumbStyleLine2),
 			thumb_style_stroke: thumbColorValue(el.thumbStyleStroke),
 			thumb_style_exclude: saved.thumb_style_last_preset || '',
-			thumb_style_auto: pack.auto ? '1' : '0'
+			thumb_style_auto: pack.auto ? '1' : '0',
+			thumb_line1: thumbCopyLine1(),
+			thumb_line2: thumbCopyLine2(),
+			thumb_game: thumbCopyGame()
 		};
 	}
 
@@ -2667,6 +2792,41 @@ window.TWAjax = window.TWAjax || {
 				cycleThumbStyleLook();
 			});
 		}
+		['thumbLine1', 'thumbLine2', 'thumbGame'].forEach(function (key) {
+			var input = el[key];
+			if (!input) {
+				return;
+			}
+			input.addEventListener('input', function () {
+				syncThumbFactsIntoBrief();
+				refreshThumbStylePreview();
+			});
+			input.addEventListener('change', function () {
+				if (key === 'thumbLine1' || key === 'thumbLine2') {
+					input.value = String(input.value || '').toUpperCase();
+				}
+				syncThumbFactsIntoBrief();
+				refreshThumbStylePreview();
+				if (key === 'thumbGame') {
+					rememberThumbGameLocal(input.value);
+				}
+			});
+		});
+		if (el.thumbDesc) {
+			el.thumbDesc.addEventListener('input', function () {
+				var facts = parseThumbBriefFacts(el.thumbDesc.value);
+				if (el.thumbLine1 && facts.line1) {
+					el.thumbLine1.value = facts.line1;
+				}
+				if (el.thumbLine2 && facts.line2) {
+					el.thumbLine2.value = facts.line2;
+				}
+				if (el.thumbGame && facts.game) {
+					el.thumbGame.value = facts.game;
+				}
+				refreshThumbStylePreview();
+			});
+		}
 	}
 
 	function bootThumbStyle() {
@@ -2700,6 +2860,14 @@ window.TWAjax = window.TWAjax || {
 		restoreColor(el.thumbStyleLine1, saved.thumb_style_line1);
 		restoreColor(el.thumbStyleLine2, saved.thumb_style_line2);
 		restoreColor(el.thumbStyleStroke, saved.thumb_style_stroke);
+		fillThumbGameList();
+		var facts = parseThumbBriefFacts(saved.thumb_description || '');
+		setThumbCopyFields(
+			saved.thumb_line1 || facts.line1 || '',
+			saved.thumb_line2 || facts.line2 || '',
+			saved.thumb_game || facts.game || '',
+			false
+		);
 		showThumbStyleResolved(saved.thumb_style_resolved || '', saved.thumb_style_why || '');
 		wireThumbStyleColors();
 		refreshThumbStylePreview();
@@ -2746,6 +2914,19 @@ window.TWAjax = window.TWAjax || {
 				if (wasAuto && el.thumbStylePreset) {
 					el.thumbStylePreset.value = 'random';
 				}
+				if (d.thumb_games) {
+					fillThumbGameList(d.thumb_games);
+				}
+				setThumbCopyFields(
+					d.line_1 || stylePayload.thumb_line1 || '',
+					d.line_2 || stylePayload.thumb_line2 || '',
+					d.game_name || stylePayload.thumb_game || '',
+					false
+				);
+				saved.thumb_line1 = thumbCopyLine1();
+				saved.thumb_line2 = thumbCopyLine2();
+				saved.thumb_game = thumbCopyGame();
+				rememberThumbGameLocal(saved.thumb_game);
 				showThumbStyleResolved(label, why);
 				if (d.thumb_style) {
 					paintThumbStylePreview({
@@ -2758,11 +2939,13 @@ window.TWAjax = window.TWAjax || {
 						stroke: d.thumb_style.stroke,
 						effect: d.thumb_style.effect
 					});
+				} else {
+					refreshThumbStylePreview();
 				}
 				advanceAutoThumbPick(usedKey);
 				say(label
-					? 'Brief ready (' + label + '). Edit it if you want, then create the thumbnail.'
-					: 'Brief ready. Edit it if you want, then create the thumbnail.', 'success');
+					? 'Brief ready (' + label + '). Edit title, subtitle, or game above, then create the thumbnail.'
+					: 'Brief ready. Edit title, subtitle, or game above, then create the thumbnail.', 'success');
 			});
 		});
 	}
@@ -2791,9 +2974,12 @@ window.TWAjax = window.TWAjax || {
 					return null;
 				}
 			}
+			syncThumbFactsIntoBrief();
 			say('Creating the thumbnail with ' + imageFamilyLabel() + '. This can take a minute.', 'info');
 			var qualityEl = $('tw-thumb-quality');
 			var imageQuality = qualityEl && qualityEl.value === 'high' ? 'high' : 'standard';
+			var enhanceEl = $('tw-thumb-enhance');
+			var enhanceIntensity = enhanceEl && enhanceEl.value ? enhanceEl.value : '4';
 			var stylePayload = thumbStylePayload(false);
 			return call('thumb_generate', Object.assign({
 				images: JSON.stringify(shotPayload()),
@@ -2801,6 +2987,7 @@ window.TWAjax = window.TWAjax || {
 				pkg: JSON.stringify(pkgFromForm()),
 				provider: textProvider(),
 				image_quality: imageQuality,
+				enhance_intensity: enhanceIntensity,
 				game_logo_id: S.logos.game.id || 0,
 				game_logo_pos: S.logos.game.pos,
 				channel_logo_id: S.logos.channel.id || 0,
@@ -2809,10 +2996,21 @@ window.TWAjax = window.TWAjax || {
 				spent.thumbGenerate = true;
 				saved.thumb_generated = 1;
 				saved.thumb_uploaded = 0;
+				saved.thumb_enhance_intensity = d.enhance_intensity || enhanceIntensity;
 				if (d.description && el.thumbDesc) {
 					el.thumbDesc.value = d.description;
 					saved.thumb_description = d.description;
 				}
+				if (d.line_1 || d.line_2 || d.game_name) {
+					setThumbCopyFields(d.line_1 || '', d.line_2 || '', d.game_name || '', false);
+					saved.thumb_line1 = thumbCopyLine1();
+					saved.thumb_line2 = thumbCopyLine2();
+					saved.thumb_game = thumbCopyGame();
+				}
+				if (d.thumb_games) {
+					fillThumbGameList(d.thumb_games);
+				}
+				rememberThumbGameLocal(thumbCopyGame());
 				showThumbResult(d.url);
 				libraryBackfilled = true;
 				if (d.library && d.library.usage && typeof TW !== 'undefined') {
@@ -3539,6 +3737,9 @@ window.TWAjax = window.TWAjax || {
 		el.thumbDesc.value = saved.thumb_description || '';
 	}
 	bootThumbStyle();
+	if ($('tw-thumb-enhance') && saved.thumb_enhance_intensity) {
+		$('tw-thumb-enhance').value = String(saved.thumb_enhance_intensity);
+	}
 	if (saved.thumb_url) {
 		showThumbResult(saved.thumb_url);
 	}

@@ -21,6 +21,7 @@ class TW_Settings {
 		'image_model',
 		'openai_image_model',
 		'openai_image_quality',
+		'thumb_enhance_intensity',
 		'prompt',
 		'thumb_prompt',
 		'thumb_render_prompt',
@@ -153,12 +154,22 @@ class TW_Settings {
 	}
 
 	const DEFAULTS = array(
-		'default_time'         => '07:30',
-		'default_language'     => 'en',
-		'default_category'     => '20',
-		'openai_image_quality' => 'high',
-		'thumb_ai_for_users'   => '',
-		'beta_access'          => '',
+		'default_time'              => '07:30',
+		'default_language'          => 'en',
+		'default_category'          => '20',
+		'openai_image_quality'      => 'high',
+		'thumb_enhance_intensity'   => '4',
+		'thumb_ai_for_users'        => '',
+		'beta_access'               => '',
+	);
+
+	/** Cinematic gameplay polish intensity for AI thumbnail generation (1–5). */
+	const THUMB_ENHANCE_LEVELS = array(
+		'1' => '1 — Natural',
+		'2' => '2 — Enhanced',
+		'3' => '3 — Cinematic',
+		'4' => '4 — AAA Promotional (default)',
+		'5' => '5 — Maximum Thumbnail Punch',
 	);
 
 	/** Example values shown in onboarding (Gregatron). Not auto-saved for new users. */
@@ -339,13 +350,16 @@ class TW_Settings {
 	}
 
 	/**
-	 * Replace the stock "plain screenshot, little or no text" thumbnail prompts
-	 * with the packaged card template. Leave a prompt alone once it has been edited
-	 * away from those stock lines.
+	 * True when a stored brief prompt is an older stock template that should be replaced.
+	 *
+	 * @param string $brief
+	 * @return bool
 	 */
-	public static function maybe_upgrade_thumb_prompts() {
-		$brief = get_option( 'tw_thumb_prompt', false );
-		if ( is_string( $brief ) && (
+	public static function thumb_brief_needs_upgrade( $brief ) {
+		if ( ! is_string( $brief ) || '' === trim( $brief ) ) {
+			return false;
+		}
+		return (
 			false !== strpos( $brief, 'Prefer none if the image already sells the moment' )
 			|| false !== strpos( $brief, 'A plain gameplay still, a cinematic painting' )
 			|| false !== strpos( $brief, 'The plugin adds the avatar, the GG logo, the bottom-right game logo' )
@@ -373,16 +387,34 @@ class TW_Settings {
 			|| (
 				false !== strpos( $brief, 'Target: a polished ChatGPT-style gameplay card' )
 				&& false === strpos( $brief, 'enhanced gameplay screenshot card' )
+				&& false === strpos( $brief, 'AAA promotional artwork' )
 			)
 			|| (
 				false !== strpos( $brief, 'SAFE ZONE: headline, logos, and any inset stay at least 150px' )
 				&& false === strpos( $brief, 'Preserve every character in Image 1' )
 			)
-		) ) {
-			update_option( 'tw_thumb_prompt', self::default_thumb_prompt(), false );
+			|| (
+				false !== strpos( $brief, 'skilled designer would grade in Photoshop' )
+				&& false === strpos( $brief, 'AAA promotional artwork' )
+			)
+			|| (
+				false !== strpos( $brief, 'the polished thumbnail IS that shot, graded' )
+				&& false === strpos( $brief, 'cinematically enhanced' )
+			)
+		);
+	}
+
+	/**
+	 * True when a stored render prompt is an older stock template that should be replaced.
+	 *
+	 * @param string $render
+	 * @return bool
+	 */
+	public static function thumb_render_needs_upgrade( $render ) {
+		if ( ! is_string( $render ) || '' === trim( $render ) ) {
+			return false;
 		}
-		$render = get_option( 'tw_thumb_render_prompt', false );
-		if ( is_string( $render ) && (
+		return (
 			false !== strpos( $render, 'No fake borders, no watermark, no channel logo' )
 			|| false !== strpos( $render, 'If the brief says no inset' )
 			|| false !== strpos( $render, 'This corner is the inset, never the game logo' )
@@ -412,6 +444,7 @@ class TW_Settings {
 			|| false !== strpos( $render, 'Every overlay sits at least 120px in from the edges' )
 			|| (
 				false === strpos( $render, 'LOGOS (normal case — no logo PNG attached)' )
+				&& false === strpos( $render, 'CINEMATIC ENHANCEMENT PIPELINE' )
 				&& (
 					false !== strpos( $render, 'LAYERS (this is the whole job)' )
 					|| false !== strpos( $render, 'TARGET LOOK' )
@@ -435,8 +468,41 @@ class TW_Settings {
 				false !== strpos( $render, 'Line 1: largest; white fill, thick black outline, colored outer stroke, strong shadow.' )
 				&& false === strpos( $render, 'Follow the brief\'s Headline Typography exactly' )
 			)
-		) ) {
+			|| (
+				(
+					false !== strpos( $render, 'BACKGROUND POLISH (allowed)' )
+					|| false !== strpos( $render, 'mild depth only' )
+					|| false !== strpos( $render, 'Feel like a skilled human designer graded' )
+					|| false !== strpos( $render, 'slight saturation, subject separation' )
+				)
+				&& false === strpos( $render, 'CINEMATIC ENHANCEMENT PIPELINE' )
+			)
+		);
+	}
+
+	/**
+	 * Replace older stock thumbnail prompts with the packaged cinematic template.
+	 * Upgrades site options and, when a front-end user context is active, that user's copy.
+	 * Leave a prompt alone once it has been edited away from those stock lines.
+	 */
+	public static function maybe_upgrade_thumb_prompts() {
+		$brief = get_option( 'tw_thumb_prompt', false );
+		if ( self::thumb_brief_needs_upgrade( $brief ) ) {
+			update_option( 'tw_thumb_prompt', self::default_thumb_prompt(), false );
+		}
+		$render = get_option( 'tw_thumb_render_prompt', false );
+		if ( self::thumb_render_needs_upgrade( $render ) ) {
 			update_option( 'tw_thumb_render_prompt', self::default_thumb_render_prompt(), false );
+		}
+		if ( TW_Context::is_user() ) {
+			$user_brief = TW_Store::get( 'thumb_prompt', '' );
+			if ( self::thumb_brief_needs_upgrade( $user_brief ) ) {
+				TW_Store::set( 'thumb_prompt', self::default_thumb_prompt() );
+			}
+			$user_render = TW_Store::get( 'thumb_render_prompt', '' );
+			if ( self::thumb_render_needs_upgrade( $user_render ) ) {
+				TW_Store::set( 'thumb_render_prompt', self::default_thumb_render_prompt() );
+			}
 		}
 	}
 
@@ -924,6 +990,12 @@ class TW_Settings {
 
 		$quality = sanitize_text_field( wp_unslash( $post['tw_openai_image_quality'] ?? '' ) );
 		self::set( 'openai_image_quality', isset( self::OPENAI_QUALITIES[ $quality ] ) ? $quality : self::DEFAULTS['openai_image_quality'] );
+
+		$intensity = sanitize_text_field( wp_unslash( $post['tw_thumb_enhance_intensity'] ?? '' ) );
+		self::set(
+			'thumb_enhance_intensity',
+			isset( self::THUMB_ENHANCE_LEVELS[ $intensity ] ) ? $intensity : self::DEFAULTS['thumb_enhance_intensity']
+		);
 
 		// Site-only gate: off by default so AI thumbnails stay admin-only until ready.
 		self::set( 'thumb_ai_for_users', empty( $post['tw_thumb_ai_for_users'] ) ? '' : '1' );

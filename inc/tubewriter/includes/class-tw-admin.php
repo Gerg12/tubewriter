@@ -163,6 +163,17 @@ class TW_Admin {
 							</td>
 						</tr>
 						<tr>
+							<th><label for="tw_thumb_enhance_intensity">Cinematic enhancement</label></th>
+							<td>
+								<select id="tw_thumb_enhance_intensity" name="tw_thumb_enhance_intensity">
+									<?php foreach ( TW_Settings::THUMB_ENHANCE_LEVELS as $id => $label ) : ?>
+										<option value="<?php echo esc_attr( $id ); ?>" <?php selected( (string) TW_Settings::get( 'thumb_enhance_intensity' ), (string) $id ); ?>><?php echo esc_html( $label ); ?></option>
+									<?php endforeach; ?>
+								</select>
+								<p class="description">Default polish strength for AI thumbnails. Level 4 is AAA promotional. Editors can override per generate.</p>
+							</td>
+						</tr>
+						<tr>
 							<th><label for="tw_image_model">Gemini image model</label></th>
 							<td>
 								<input type="text" id="tw_image_model" name="tw_image_model" class="regular-text code" value="<?php echo esc_attr( TW_Settings::get( 'image_model' ) ); ?>">
@@ -810,7 +821,22 @@ class TW_Admin {
 
 				<div class="tw-thumb-style" id="tw-thumb-style">
 					<p class="tw-thumb-zone-title">Headline style</p>
-					<p class="description">Leave Proven (auto) alone — each Write picks a different high-contrast combo. Lock a combo only if you want that look.</p>
+					<p class="description">Edit the title and subtitle here — the preview follows these fields. Leave Proven (auto) alone for a rotating high-contrast look, or lock a combo.</p>
+					<div class="tw-thumb-copy-fields">
+						<div class="tw-two">
+							<div>
+								<label for="tw-thumb-line1">Title (Line 1)</label>
+								<input type="text" id="tw-thumb-line1" class="large-text" maxlength="60" placeholder="e.g. BRUTAL CHAOS BRAWL" autocomplete="off">
+							</div>
+							<div>
+								<label for="tw-thumb-line2">Subtitle (Line 2)</label>
+								<input type="text" id="tw-thumb-line2" class="large-text" maxlength="60" placeholder="e.g. HARDCORE MODE CLEARED" autocomplete="off">
+							</div>
+						</div>
+						<label for="tw-thumb-game">Game</label>
+						<input type="text" id="tw-thumb-game" class="large-text" list="tw-thumb-game-list" maxlength="120" placeholder="Start typing a game you have used before" autocomplete="off">
+						<datalist id="tw-thumb-game-list"></datalist>
+					</div>
 					<div class="tw-thumb-style-preview" id="tw-thumb-style-preview" aria-live="polite">
 						<p class="tw-thumb-style-preview-line1" id="tw-thumb-style-preview-l1">TITLE LINE</p>
 						<p class="tw-thumb-style-preview-line2" id="tw-thumb-style-preview-l2">SUBTITLE LINE</p>
@@ -929,11 +955,27 @@ class TW_Admin {
 					<p class="tw-thumb-zone-title"><?php echo esc_html( $can_thumbs ? '2. Finished thumbnail' : 'Finished thumbnail' ); ?></p>
 					<p class="description"><?php echo esc_html( $can_thumbs ? 'Create the full 16:9 YouTube card from the brief above, or pick one with Choose finished thumbnail. That opens the Media Library — previously generated thumbnails live there.' : 'Pick a finished 16:9 PNG or JPEG from the Media Library.' ); ?></p>
 					<?php if ( $can_thumbs ) : ?>
-					<label for="tw-thumb-quality">Image detail</label>
-					<select id="tw-thumb-quality" aria-label="Thumbnail image detail">
-						<option value="standard">Standard, 1 thumbnail credit</option>
-						<option value="high">High-detail, 3 thumbnail credits</option>
-					</select>
+					<div class="tw-thumb-gen-options">
+						<div>
+							<label for="tw-thumb-quality">Image detail</label>
+							<select id="tw-thumb-quality" aria-label="Thumbnail image detail">
+								<option value="standard">Standard, 1 thumbnail credit</option>
+								<option value="high">High-detail, 3 thumbnail credits</option>
+							</select>
+						</div>
+						<div>
+							<label for="tw-thumb-enhance">Cinematic enhancement</label>
+							<select id="tw-thumb-enhance" aria-label="Cinematic enhancement intensity">
+								<?php
+								$enhance_default = (string) TW_Settings::get( 'thumb_enhance_intensity' );
+								foreach ( TW_Settings::THUMB_ENHANCE_LEVELS as $id => $label ) :
+									?>
+									<option value="<?php echo esc_attr( $id ); ?>" <?php selected( $enhance_default, (string) $id ); ?>><?php echo esc_html( $label ); ?></option>
+								<?php endforeach; ?>
+							</select>
+							<p class="description">How hard to relight and grade the gameplay itself. Default is Level 4.</p>
+						</div>
+					</div>
 					<?php endif; ?>
 					<p class="tw-actions-left tw-inline">
 						<?php if ( $can_thumbs ) : ?>
@@ -947,6 +989,20 @@ class TW_Admin {
 						<label for="tw-thumb-preview">YouTube thumbnail</label>
 						<p class="description">This is the full thumbnail, separate from the game and channel logos above.</p>
 						<img id="tw-thumb-preview" alt="Finished thumbnail">
+						<div id="tw-thumb-compare" class="tw-thumb-compare" hidden>
+							<p class="tw-thumb-result-kicker">Before / after</p>
+							<p class="description">Source gameplay vs finished card. Compare polish on the same moment.</p>
+							<div class="tw-thumb-compare-grid">
+								<figure class="tw-thumb-compare-item">
+									<img id="tw-thumb-compare-before" alt="Source gameplay before enhancement">
+									<figcaption>Before (Image 1)</figcaption>
+								</figure>
+								<figure class="tw-thumb-compare-item">
+									<img id="tw-thumb-compare-after" alt="Finished thumbnail after enhancement">
+									<figcaption>After</figcaption>
+								</figure>
+							</div>
+						</div>
 						<p id="tw-thumb-status" class="description tw-thumb-status" hidden></p>
 						<p class="tw-inline">
 							<button type="button" class="button button-primary" id="tw-thumb-upload">Upload to YouTube</button>
@@ -1674,6 +1730,23 @@ class TW_Admin {
 			wp_send_json_error( $out->get_error_message() );
 		}
 		TW_Credits::spend_writing();
+		// Editor copy fields win when the user already typed them before Write.
+		$line1 = TW_AI::normalize_thumb_line( $this->post( 'thumb_line1' ) );
+		$line2 = TW_AI::normalize_thumb_line( $this->post( 'thumb_line2' ) );
+		$game  = sanitize_text_field( $this->post( 'thumb_game' ) );
+		if ( '' !== $line1 || '' !== $line2 || '' !== trim( $game ) ) {
+			$out['description'] = TW_AI::apply_thumb_facts_to_brief(
+				$out['description'],
+				'' !== $line1 ? $line1 : (string) ( $out['line_1'] ?? '' ),
+				'' !== $line2 ? $line2 : (string) ( $out['line_2'] ?? '' ),
+				'' !== trim( $game ) ? $game : (string) ( $out['game_name'] ?? '' )
+			);
+			$facts              = TW_AI::parse_thumb_brief_facts( $out['description'] );
+			$out['line_1']      = $facts['line_1'];
+			$out['line_2']      = $facts['line_2'];
+			$out['game_name']   = $facts['game_name'];
+		}
+		$games = TW_AI::remember_thumb_game( (string) ( $out['game_name'] ?? '' ) );
 		$resolved = is_array( $out['thumb_style'] ?? null ) ? $out['thumb_style'] : array();
 		$auto_ui  = ( '1' === $this->post( 'thumb_style_auto' ) );
 		$this->save_state(
@@ -1686,6 +1759,9 @@ class TW_Admin {
 				'pkg'                     => $this->pkg_from_post(),
 				'thumb_description'       => $out['description'],
 				'thumb_described'         => 1,
+				'thumb_line1'             => (string) ( $out['line_1'] ?? '' ),
+				'thumb_line2'             => (string) ( $out['line_2'] ?? '' ),
+				'thumb_game'              => (string) ( $out['game_name'] ?? '' ),
 				// Keep Proven (auto) in the UI when the editor did not lock a combo.
 				'thumb_style_preset'      => $auto_ui ? 'random' : (string) ( $style['preset'] ?? 'random' ),
 				'thumb_style_effect'      => $auto_ui ? 'random' : (string) ( $style['effect'] ?? 'random' ),
@@ -1698,6 +1774,7 @@ class TW_Admin {
 			)
 		);
 		$out['thumb_described'] = 1;
+		$out['thumb_games']     = $games;
 		$usage = TW_AI::last_usage();
 		if ( $usage ) {
 			$out['ai_usage'] = $usage;
@@ -1719,6 +1796,10 @@ class TW_Admin {
 		}
 		$input       = $this->input();
 		$description = $this->post( 'thumb_description', true );
+		$line1       = TW_AI::normalize_thumb_line( $this->post( 'thumb_line1' ) );
+		$line2       = TW_AI::normalize_thumb_line( $this->post( 'thumb_line2' ) );
+		$game        = sanitize_text_field( $this->post( 'thumb_game' ) );
+		$description = TW_AI::apply_thumb_facts_to_brief( $description, $line1, $line2, $game );
 		$images      = $this->images_from_post();
 		if ( is_wp_error( $images ) ) {
 			wp_send_json_error( $images->get_error_message() );
@@ -1733,7 +1814,10 @@ class TW_Admin {
 			$description = TW_AI::apply_thumb_style_to_brief( $description, TW_AI::resolve_thumb_style( $style ) );
 			$style       = array();
 		}
-		$image = TW_AI::generate_thumbnail( $description, $images, $logos, $this->text_provider(), $style );
+		$facts = TW_AI::parse_thumb_brief_facts( $description );
+		$games = TW_AI::remember_thumb_game( $facts['game_name'] );
+		$intensity = TW_AI::normalize_enhance_intensity( $this->post( 'enhance_intensity' ) );
+		$image     = TW_AI::generate_thumbnail( $description, $images, $logos, $this->text_provider(), $style, $intensity );
 		if ( is_wp_error( $image ) ) {
 			wp_send_json_error( $image->get_error_message() );
 		}
@@ -1757,24 +1841,33 @@ class TW_Admin {
 		$this->save_state(
 			$input['video'],
 			array(
-				'thumb_description'   => $description,
-				'thumb_url'           => $registered['url'],
-				'thumb_file'          => $registered['file'],
-				'thumb_attachment_id' => (int) $registered['id'],
-				'thumb_generated'     => 1,
-				'thumb_uploaded'      => 0,
-				'thumb_yt_url'        => '',
+				'thumb_description'        => $description,
+				'thumb_line1'              => $facts['line_1'],
+				'thumb_line2'              => $facts['line_2'],
+				'thumb_game'               => $facts['game_name'],
+				'thumb_url'                => $registered['url'],
+				'thumb_file'               => $registered['file'],
+				'thumb_attachment_id'      => (int) $registered['id'],
+				'thumb_generated'          => 1,
+				'thumb_uploaded'           => 0,
+				'thumb_yt_url'             => '',
+				'thumb_enhance_intensity'  => $intensity,
 			)
 		);
 
 		$payload = array(
-			'url'             => $registered['url'],
-			'id'              => (int) $registered['id'],
-			'mime'            => $image['mime'],
-			'description'     => $description,
-			'thumb_generated' => 1,
-			'quota'           => TW_YouTube::quota_used(),
-			'library'         => TW_Thumb_Library::list_for_user(),
+			'url'               => $registered['url'],
+			'id'                => (int) $registered['id'],
+			'mime'              => $image['mime'],
+			'description'       => $description,
+			'line_1'            => $facts['line_1'],
+			'line_2'            => $facts['line_2'],
+			'game_name'         => $facts['game_name'],
+			'thumb_games'       => $games,
+			'thumb_generated'   => 1,
+			'enhance_intensity' => $intensity,
+			'quota'             => TW_YouTube::quota_used(),
+			'library'           => TW_Thumb_Library::list_for_user(),
 		);
 		$usage = TW_AI::last_usage();
 		if ( $usage ) {
@@ -2903,6 +2996,7 @@ class TW_Admin {
 			wp_send_json_error( 'Not allowed.', 403 );
 		}
 		TW_Context::set_user( get_current_user_id() );
+		TW_Settings::maybe_upgrade_thumb_prompts();
 	}
 
 	/**
