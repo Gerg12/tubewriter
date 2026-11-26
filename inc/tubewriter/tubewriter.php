@@ -20,7 +20,7 @@ define( 'TW_URL', trailingslashit( get_template_directory_uri() ) . 'inc/tubewri
 define( 'TW_BRAND', 'UploadWriter' );
 
 define( 'TW_SCOPE', 'https://www.googleapis.com/auth/youtube.force-ssl' );
-define( 'TW_DEFAULT_MODEL', 'gemini-3.6-flash' );
+define( 'TW_DEFAULT_MODEL', 'gemini-3.5-flash-lite' );
 define( 'TW_DEFAULT_IMAGE_MODEL', 'gemini-2.5-flash-image' );
 define( 'TW_DEFAULT_OPENAI_IMAGE_MODEL', 'gpt-image-2.5-sunburst' );
 define( 'TW_DEFAULT_OPENAI_MODEL', 'gpt-4.1' );
@@ -35,6 +35,7 @@ require_once TW_DIR . 'includes/class-tw-youtube.php';
 require_once TW_DIR . 'includes/class-tw-transcript.php';
 require_once TW_DIR . 'includes/class-tw-validator.php';
 require_once TW_DIR . 'includes/class-tw-ai.php';
+require_once TW_DIR . 'includes/class-tw-usage.php';
 require_once TW_DIR . 'includes/class-tw-history.php';
 require_once TW_DIR . 'includes/class-tw-plan.php';
 require_once TW_DIR . 'includes/class-tw-index.php';
@@ -50,6 +51,7 @@ require_once TW_DIR . 'includes/class-tw-frontend.php';
 require_once TW_DIR . 'includes/class-tw-launch.php';
 TW_Credits::boot();
 TW_Launch::boot();
+add_action( 'admin_notices', array( 'TW_Usage', 'maybe_admin_quota_notice' ) );
 
 add_action( TW_Settings::CRON_CLEANUP_THUMBS, function () {
 	require_once TW_DIR . 'includes/class-tw-admin.php';

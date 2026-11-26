@@ -141,7 +141,21 @@ class TW_Index {
 		$st       = $v['status'] ?? array();
 		$privacy  = (string) ( $st['privacyStatus'] ?? '' );
 		$uid      = self::uid();
-		$existing = $wpdb->get_row( $wpdb->prepare( 'SELECT id, privacy, sync_run FROM ' . self::table() . ' WHERE user_id = %d AND id = %s', $uid, $v['id'] ), ARRAY_A ); // phpcs:ignore
+		$existing = $wpdb->get_row( $wpdb->prepare( 'SELECT id, privacy, sync_run, publish_at FROM ' . self::table() . ' WHERE user_id = %d AND id = %s', $uid, $v['id'] ), ARRAY_A ); // phpcs:ignore
+
+		// videos.list sometimes omits publishAt for scheduled private uploads.
+		// Keep the local future schedule so a sync/refresh does not blank calendar days.
+		if (
+			empty( $st['publishAt'] )
+			&& 'private' === $privacy
+			&& ! empty( $existing['publish_at'] )
+		) {
+			$kept_ts = strtotime( $existing['publish_at'] . ' UTC' );
+			if ( $kept_ts && $kept_ts > time() ) {
+				$v['status']['publishAt'] = gmdate( 'Y-m-d\TH:i:s\Z', $kept_ts );
+				$st                       = $v['status'];
+			}
+		}
 
 		// API has no draft status. Studio drafts come back as private. Treat every
 		// private video without a future go-live date as a draft, including ones
@@ -404,7 +418,8 @@ class TW_Index {
 		$note      = '';
 		if ( $done ) {
 			// Same run id, and before the local delete, or a full sync would drop them.
-			$search_pages = $is_quick ? 3 : 11;
+			// search.list is a separate 100/day bucket — keep quick sync to 1 page.
+			$search_pages = $is_quick ? 1 : 6;
 			$found        = TW_YouTube::playlist_excluded_videos( $search_pages );
 			foreach ( $found['scheduled'] as $video ) {
 				self::upsert( $video, $run, array( 'check_thumb' => $is_quick ) );
@@ -475,8 +490,8 @@ class TW_Index {
 		$had      = self::count_drafts();
 		$promoted = self::promote_private_to_draft();
 
-		// Deep search: up to 12 pages (600 newest owned videos).
-		$found     = TW_YouTube::playlist_excluded_videos( 12 );
+		// Deep search: up to 8 pages (400 newest owned videos) in the search bucket.
+		$found     = TW_YouTube::playlist_excluded_videos( 8 );
 		$checked   = count( $found['drafts'] ) + count( $found['scheduled'] );
 		$already   = 0;
 		$added     = 0;

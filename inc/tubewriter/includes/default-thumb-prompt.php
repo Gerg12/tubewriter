@@ -17,6 +17,7 @@ LAYOUT
 - SAFE ZONE: headline, logos, and any inset stay ~100-150px inside every edge. Prefer ~150px for the headline. Breathing room on the left and right. Flush edges fail.
 - About three dominant elements: hero gameplay, huge headline, one secondary hook (PiP or game logo).
 - Upper left by default for the two-line hook, but only if that zone is open negative space. If upper left covers faces, guns, explosions, vehicles, or the focal action, place the hook in another clean zone and say so in composition.
+- FOREGROUND OVERLAP (opportunistic): when a large subject already in Image 1 (boss, creature, weapon, armor, limb) naturally reaches under the headline or toward the PiP, say in composition that it may clip in front of those overlays for depth. Do not force it. Prefer a bottom-edge or corner clip that keeps the hook readable (or easy to infer). Never bury logos or faces under type.
 - Upper right: official game logo when there is no inset; otherwise Image 2 as a clear PiP card (~20-30% width), not blended into the background.
 - Lower left: channel logo only, UNLESS an illustrated creator avatar is already drawn in that corner of Image 1. Never invent a face.
 - Lower right: empty for the YouTube duration badge, unless the inset pushed the single game logo here (then raise it above the badge zone).
@@ -47,7 +48,7 @@ The thumbnail must not repeat the video title.
 - At most one exclamation mark across both lines.
 
 WHAT YOU DECIDE
-- composition: one sentence. Full-frame cinematically enhanced screenshot, where the huge hook sits (and why), one official logo placement, and lower-left as "channel logo only" or "keep existing avatar". When Image 2 is attached, say it is the picture-in-picture card.
+- composition: one sentence. Full-frame cinematically enhanced screenshot, where the huge hook sits (and why), one official logo placement, and lower-left as "channel logo only" or "keep existing avatar". When Image 2 is attached, say it is the picture-in-picture card. Mention a natural foreground overlap on the headline and/or PiP only when the subject already reaches that zone.
 - base_imagery: two or three sentences about Image 1. Start with "The main background features". Call out the actual characters, the action focus, and existing light/effects to preserve and enhance.
 - inset: "No inset" with one screenshot. With Image 2, a short phrase about that second shot only. No border sentence.
 - game_name: full official game name. No word "logo".

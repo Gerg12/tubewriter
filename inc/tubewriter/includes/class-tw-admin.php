@@ -64,6 +64,19 @@ class TW_Admin {
 				</p>
 			</div>
 
+			<?php if ( TW_Usage::can_view_global() ) : ?>
+				<div class="notice notice-info inline">
+					<p><strong>API usage today (Pacific):</strong> <?php echo esc_html( TW_Usage::admin_line_html() ); ?>
+					<?php
+					$search = TW_Usage::search_today();
+					if ( $search > 0 ) {
+						echo ' &middot; search.list: ' . esc_html( number_format_i18n( $search ) ) . ' / 100';
+					}
+					?>
+					</p>
+				</div>
+			<?php endif; ?>
+
 			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 				<?php wp_nonce_field( 'tw_save_settings' ); ?>
 				<input type="hidden" name="action" value="tw_save_settings">
@@ -590,8 +603,8 @@ class TW_Admin {
 						<span id="tw-head-duration"><?php echo $secs ? esc_html( TW_Transcript::fmt( $secs ) ) : ''; ?></span>
 						&middot; <a href="<?php echo esc_url( $studio ); ?>" target="_blank" rel="noopener">Open in Studio</a>
 						&middot; <button type="button" class="button-link" id="tw-refresh" title="About 1 API unit">Refresh from YouTube</button>
-						<?php if ( current_user_can( self::CAP ) ) : ?>
-							&middot; <span class="tw-quota">YouTube API today: about <?php echo esc_html( number_format_i18n( TW_YouTube::quota_used() ) ); ?> / 10,000 units</span>
+						<?php if ( TW_Usage::can_view_global() ) : ?>
+							&middot; <span class="tw-quota"><?php echo esc_html( TW_Usage::admin_line_html() ); ?></span>
 						<?php endif; ?>
 					</p>
 					<p class="tw-safe">Nothing on YouTube changes until step 7, where you confirm twice. A backup is saved before every change, and UploadWriter never deletes anything. Thumbnails stay on your computer until you upload them in Studio.</p>
@@ -673,6 +686,12 @@ class TW_Admin {
 						<option value="gemini">Gemini (<?php echo esc_html( TW_Settings::get( 'model' ) ); ?>)</option>
 					</select>
 					<button type="button" class="button button-hero" id="tw-manual">Fill in by hand</button>
+				</p>
+				<p class="description">
+					<label for="tw-force-generate" style="display:inline-flex;align-items:center;gap:6px;">
+						<input type="checkbox" id="tw-force-generate" value="1">
+						Force regenerate (skip AI cache when inputs have not changed)
+					</label>
 				</p>
 				<p id="tw-replace-warn" class="tw-draft-note" hidden role="status" aria-live="polite">
 					<span>Careful: Generate will replace the current description. It will not save to YouTube, and you can undo.</span>
@@ -1208,11 +1227,26 @@ class TW_Admin {
 	public function ajax_captions() {
 		$this->ajax_guard();
 		$video_id = $this->post( 'video' );
+		$force    = ( '1' === $this->post( 'force' ) );
+		$state    = TW_Store::get( 'state_' . preg_replace( '/[^A-Za-z0-9_-]/', '', (string) $video_id ), array() );
+		$status   = is_array( $state ) ? (string) ( $state['captions_status'] ?? '' ) : '';
+		if ( ! $force && in_array( $status, array( 'ok', 'none' ), true ) ) {
+			wp_send_json_success(
+				array(
+					'transcript'      => (string) ( $state['transcript'] ?? '' ),
+					'captions_status' => $status,
+					'cached'          => true,
+					'message'         => 'ok' === $status
+						? 'Using the captions already saved for this video. Pass force=1 to pull again (250 units).'
+						: 'A previous pull found no captions. Pass force=1 to try YouTube again (about 50–250 units).',
+				)
+			);
+		}
 		$units_ok = TW_Credits::assert_units( TW_Credits::UNIT_COSTS['captions'], null, false );
 		if ( is_wp_error( $units_ok ) ) {
 			wp_send_json_error( $units_ok->get_error_message() );
 		}
-		$srt      = TW_YouTube::captions_srt( $video_id );
+		$srt = TW_YouTube::captions_srt( $video_id );
 		if ( is_wp_error( $srt ) ) {
 			// No track / empty track still spent list (and maybe download) units. Remember so old videos are not re-pulled by accident.
 			if ( 'tw_no_captions' === $srt->get_error_code() ) {
@@ -1255,15 +1289,36 @@ class TW_Admin {
 	public function ajax_generate() {
 		$this->ajax_guard();
 		$this->require_identity();
-		$credit = TW_Credits::assert_writing_credit();
-		if ( is_wp_error( $credit ) ) {
-			wp_send_json_error( $credit->get_error_message() );
-		}
 		$input = $this->input();
 		if ( '' === trim( $input['transcript'] ) && '' === trim( $input['notes'] ) && '' === trim( $input['current_description'] ) ) {
 			wp_send_json_error( 'Nothing to work from yet. Add a transcript, a starting description or some notes.' );
 		}
-		$pkg = TW_AI::generate( $input, $this->text_provider() );
+		$force    = ( '1' === $this->post( 'force' ) );
+		$provider = $this->text_provider();
+		// Cache hit: zero API calls, no credit, no lock.
+		if ( ! $force ) {
+			$cached = TW_AI::get_cached_package( TW_AI::package_cache_key( $input, $provider ) );
+			if ( is_array( $cached ) ) {
+				$pkg = TW_AI::generate( $input, $provider, false );
+				$this->respond_with_package( $input, $pkg, 'generate' );
+			}
+		}
+		$credit = TW_Credits::assert_writing_credit();
+		if ( is_wp_error( $credit ) ) {
+			wp_send_json_error( $credit->get_error_message() );
+		}
+		$lock = $this->acquire_ai_lock( $input['video'] );
+		if ( is_wp_error( $lock ) ) {
+			wp_send_json_error( $lock->get_error_message() );
+		}
+		try {
+			$pkg = TW_AI::generate( $input, $provider, true );
+		} finally {
+			$this->release_ai_lock( $input['video'] );
+		}
+		if ( is_wp_error( $pkg ) && 'tw_ai_rate' === $pkg->get_error_code() ) {
+			$this->flash_ai_rate( $pkg->get_error_message() );
+		}
 		$this->respond_with_package( $input, $pkg, 'generate' );
 	}
 
@@ -1279,8 +1334,19 @@ class TW_Admin {
 		if ( '' === trim( $instruction ) ) {
 			wp_send_json_error( 'Type what you want changed.' );
 		}
+		$lock = $this->acquire_ai_lock( $input['video'] );
+		if ( is_wp_error( $lock ) ) {
+			wp_send_json_error( $lock->get_error_message() );
+		}
 		$current = $this->pkg_from_post();
-		$pkg     = TW_AI::revise( $input, $current, $instruction, $this->text_provider() );
+		try {
+			$pkg = TW_AI::revise( $input, $current, $instruction, $this->text_provider() );
+		} finally {
+			$this->release_ai_lock( $input['video'] );
+		}
+		if ( is_wp_error( $pkg ) && 'tw_ai_rate' === $pkg->get_error_code() ) {
+			$this->flash_ai_rate( $pkg->get_error_message() );
+		}
 		$this->respond_with_package( $input, $pkg, 'revise' );
 	}
 
@@ -1779,7 +1845,7 @@ class TW_Admin {
 		if ( $usage ) {
 			$out['ai_usage'] = $usage;
 		}
-		$out['quota']   = TW_YouTube::quota_used();
+		$out = array_merge( $out, $this->quota_payload() );
 		$out['credits'] = TW_Credits::snapshot();
 		wp_send_json_success( $out );
 	}
@@ -1866,7 +1932,6 @@ class TW_Admin {
 			'thumb_games'       => $games,
 			'thumb_generated'   => 1,
 			'enhance_intensity' => $intensity,
-			'quota'             => TW_YouTube::quota_used(),
 			'library'           => TW_Thumb_Library::list_for_user(),
 		);
 		$usage = TW_AI::last_usage();
@@ -1877,6 +1942,7 @@ class TW_Admin {
 		$payload['credits']       = TW_Credits::snapshot();
 		$payload['thumb_detail']  = $detail;
 		$payload['credits_spent'] = TW_Credits::thumb_cost( $detail );
+		$payload                  = array_merge( $payload, $this->quota_payload() );
 		wp_send_json_success( $payload );
 	}
 
@@ -1963,13 +2029,15 @@ class TW_Admin {
 		TW_Index::refresh_one( $video_id, false );
 
 		wp_send_json_success(
-			array(
-				'ok'       => true,
-				'message'  => 'Thumbnail uploaded to YouTube.',
-				'url'      => $thumb_url,
-				'list_url' => TW_Index::local_thumb_url( $video_id ) ?: $list_url,
-				'uploaded' => time(),
-				'quota'    => TW_YouTube::quota_used(),
+			array_merge(
+				array(
+					'ok'       => true,
+					'message'  => 'Thumbnail uploaded to YouTube.',
+					'url'      => $thumb_url,
+					'list_url' => TW_Index::local_thumb_url( $video_id ) ?: $list_url,
+					'uploaded' => time(),
+				),
+				$this->quota_payload()
 			)
 		);
 	}
@@ -2140,11 +2208,17 @@ class TW_Admin {
 			$valid = $this->consume_publish_token( $id, (string) ( $in['publish_token'] ?? '' ), (string) ( $in['fingerprint'] ?? '' ) );
 			if ( is_wp_error( $valid ) ) { wp_send_json_error( $valid->get_error_message() ); }
 			delete_transient( $key );
-			$result = TW_Plan::publish( $id, array(), array( 'schedule' => array( 'date' => $date, 'time' => $time ) ), 0, $in['fingerprint'], true );
+			$result = TW_Plan::publish( $id, array(), array( 'schedule' => array( 'date' => $date, 'time' => $time ) ), 0, $in['fingerprint'], true, $live );
 			if ( is_wp_error( $result ) ) { wp_send_json_error( $result->get_error_message() ); }
 			if ( ! empty( $result['wrote'] ) ) { TW_Rate_Limit::hit( 'publish', $id, $rl_opts ); }
 			if ( empty( $result['wrote'] ) ) { wp_send_json_error( $result['message'] ); }
-			TW_Index::refresh_one( $id ); TW_Index::apply_visibility( $id, 'set', $result['schedule']['at'] );
+			if ( ! empty( $result['video'] ) && is_array( $result['video'] ) ) {
+				TW_YouTube::remember_video( $result['video'] );
+				TW_Index::upsert( $result['video'], '', array( 'force_thumb' => false ) );
+			} else {
+				TW_Index::refresh_one( $id );
+			}
+			TW_Index::apply_visibility( $id, 'set', $result['schedule']['at'] );
 			// A schedule change must not mark an unpushed metadata draft as pushed.
 			wp_send_json_success( array( 'backup' => $result['backup'], 'video' => $id ) );
 		}
@@ -2193,7 +2267,7 @@ class TW_Admin {
 			wp_send_json_error( $result->get_error_message() );
 		}
 		$result['indexed'] = TW_Index::count_all();
-		$result['quota']   = TW_YouTube::quota_used();
+		$result            = array_merge( $result, $this->quota_payload() );
 		wp_send_json_success( $result );
 	}
 
@@ -2223,15 +2297,17 @@ class TW_Admin {
 		$index_privacy = TW_Index::privacy_of( $video_id );
 		$badge         = $index_privacy ? $index_privacy : ( $result['privacyStatus'] ?? $privacy );
 		wp_send_json_success(
-			array(
-				'privacy'       => $badge,
-				'privacyStatus' => $result['privacyStatus'] ?? $privacy,
-				'written'       => ! empty( $result['written'] ),
-				'units_used'    => (int) ( $result['units_used'] ?? 0 ),
-				'quota'         => TW_YouTube::quota_used(),
-				'message'       => ! empty( $result['written'] )
-					? 'Visibility set to ' . $privacy . ' on YouTube.'
-					: 'Already ' . $privacy . ' on YouTube.',
+			array_merge(
+				array(
+					'privacy'       => $badge,
+					'privacyStatus' => $result['privacyStatus'] ?? $privacy,
+					'written'       => ! empty( $result['written'] ),
+					'units_used'    => (int) ( $result['units_used'] ?? 0 ),
+					'message'       => ! empty( $result['written'] )
+						? 'Visibility set to ' . $privacy . ' on YouTube.'
+						: 'Already ' . $privacy . ' on YouTube.',
+				),
+				$this->quota_payload()
 			)
 		);
 	}
@@ -2246,8 +2322,9 @@ class TW_Admin {
 		if ( ! $video_id ) {
 			wp_send_json_error( 'Missing video id.' );
 		}
+		TW_YouTube::forget_video( $video_id );
 
-		$video = TW_YouTube::get_video( $video_id );
+		$video = TW_YouTube::get_video( $video_id, true );
 		if ( is_wp_error( $video ) ) {
 			wp_send_json_error( $video->get_error_message() );
 		}
@@ -2263,19 +2340,21 @@ class TW_Admin {
 		$publish_at    = $snap['publishAt'];
 
 		wp_send_json_success(
-			array(
-				'current'        => $snap,
-				'privacy'        => $badge_privacy,
-				'duration'       => $secs,
-				'duration_label' => $secs ? TW_Transcript::fmt( $secs ) : '',
-				'thumb'          => $thumb,
-				'publishAtLocal' => $publish_at
-					? array(
-						'date' => wp_date( 'Y-m-d', strtotime( $publish_at ), TW_Settings::timezone() ),
-						'time' => wp_date( 'H:i', strtotime( $publish_at ), TW_Settings::timezone() ),
-					)
-					: null,
-				'quota'          => TW_YouTube::quota_used(),
+			array_merge(
+				array(
+					'current'        => $snap,
+					'privacy'        => $badge_privacy,
+					'duration'       => $secs,
+					'duration_label' => $secs ? TW_Transcript::fmt( $secs ) : '',
+					'thumb'          => $thumb,
+					'publishAtLocal' => $publish_at
+						? array(
+							'date' => wp_date( 'Y-m-d', strtotime( $publish_at ), TW_Settings::timezone() ),
+							'time' => wp_date( 'H:i', strtotime( $publish_at ), TW_Settings::timezone() ),
+						)
+						: null,
+				),
+				$this->quota_payload()
 			)
 		);
 	}
@@ -2349,7 +2428,7 @@ class TW_Admin {
 			wp_send_json_error( $token_ok->get_error_message() );
 		}
 
-		$result = TW_Plan::publish( $input['video'], $this->pkg_from_post(), $opts, $input['duration'], $this->post( 'fingerprint' ) );
+		$result = TW_Plan::publish( $input['video'], $this->pkg_from_post(), $opts, $input['duration'], $this->post( 'fingerprint' ), false, $owned );
 		if ( is_wp_error( $result ) ) {
 			if ( class_exists( 'TW_Launch' ) ) {
 				TW_Launch::record_push( 'error', $result->get_error_message() );
@@ -2369,9 +2448,14 @@ class TW_Admin {
 				'pushed'     => time(),
 			)
 		);
-		// videos.list can lag videos.update for privacyStatus (same as thumbs).
-		// Refresh metadata, then seed visibility from what we just wrote.
-		TW_Index::refresh_one( $input['video'] );
+		// Prefer the videos.update response over another videos.list (CDN/status can lag either way).
+		if ( ! empty( $result['video'] ) && is_array( $result['video'] ) ) {
+			TW_YouTube::remember_video( $result['video'] );
+			TW_Index::upsert( $result['video'], '', array( 'force_thumb' => false ) );
+			unset( $result['video'] );
+		} else {
+			TW_Index::refresh_one( $input['video'] );
+		}
 		if ( ! empty( $result['wrote'] ) ) {
 			$sched = (array) ( $result['schedule'] ?? array() );
 			$mode  = $sched['mode'] ?? 'keep';
@@ -2386,6 +2470,7 @@ class TW_Admin {
 		TW_Index::set_tw_status( $input['video'], 'pushed' );
 		$result['history'] = TW_History::summary( $input['video'] );
 		$result['credits'] = TW_Credits::snapshot();
+		$result            = array_merge( $result, $this->quota_payload() );
 		if ( class_exists( 'TW_Launch' ) ) {
 			TW_Launch::record_push( ! empty( $result['ok'] ) ? 'ok' : 'error' );
 		}
@@ -2454,11 +2539,64 @@ class TW_Admin {
 		if ( $usage ) {
 			$check['ai_usage'] = $usage;
 		}
-		$check['quota'] = TW_YouTube::quota_used();
-		TW_Credits::spend_writing();
-		$check['credits']       = TW_Credits::snapshot();
-		$check['credits_spent'] = 1;
+		$from_cache = ! empty( $usage['from_cache'] );
+		$check      = array_merge( $check, $this->quota_payload() );
+		if ( $from_cache ) {
+			$check['from_cache']    = 1;
+			$check['credits_spent'] = 0;
+			$check['credits']       = TW_Credits::snapshot();
+		} else {
+			TW_Credits::spend_writing();
+			$check['credits']       = TW_Credits::snapshot();
+			$check['credits_spent'] = 1;
+		}
 		wp_send_json_success( $check );
+	}
+
+	/**
+	 * Project quota fields for AJAX — admins only.
+	 *
+	 * @return array
+	 */
+	private function quota_payload() {
+		if ( ! TW_Usage::can_view_global() ) {
+			return array();
+		}
+		$snap = TW_Usage::snapshot_for_admin();
+		return array(
+			'quota'        => (int) ( $snap['youtube'] ?? TW_YouTube::quota_used() ),
+			'gemini_today' => (int) ( $snap['gemini'] ?? 0 ),
+			'usage'        => $snap,
+		);
+	}
+
+	/** @return true|WP_Error */
+	private function acquire_ai_lock( $video_id ) {
+		$uid = TW_Context::is_user() ? TW_Context::user_id() : get_current_user_id();
+		$key = 'tw_ai_lock_' . (int) $uid . '_' . preg_replace( '/[^A-Za-z0-9_-]/', '', (string) $video_id );
+		if ( get_transient( $key ) ) {
+			return new WP_Error( 'tw_ai_lock', 'A generate request is already running for this video. Wait for it to finish.' );
+		}
+		set_transient( $key, 1, 3 * MINUTE_IN_SECONDS );
+		return true;
+	}
+
+	private function release_ai_lock( $video_id ) {
+		$uid = TW_Context::is_user() ? TW_Context::user_id() : get_current_user_id();
+		$key = 'tw_ai_lock_' . (int) $uid . '_' . preg_replace( '/[^A-Za-z0-9_-]/', '', (string) $video_id );
+		delete_transient( $key );
+	}
+
+	/** Persist a one-shot admin notice for Gemini rate limits. */
+	private function flash_ai_rate( $message ) {
+		set_transient(
+			'tw_notice_' . get_current_user_id(),
+			array(
+				'message' => (string) $message,
+				'type'    => 'error',
+			),
+			5 * MINUTE_IN_SECONDS
+		);
 	}
 
 	private function input() {

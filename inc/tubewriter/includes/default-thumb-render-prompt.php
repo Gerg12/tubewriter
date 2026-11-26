@@ -19,7 +19,7 @@ CANVAS
 1920x1080, exact 16:9. Full bleed to all four edges. No black bars. No decorative outer frame. No smaller card floating on a stretched duplicate background. The gameplay image fills the canvas.
 
 SAFE ZONE
-Headline, PiP, logos, avatars, badges stay ~100-150px inside every edge. Prefer ~150px for the headline. Never flush to the rim. Never crop a letter. Text must feel deliberately inset.
+Headline, PiP, logos, avatars, badges stay ~100-150px inside every edge. Prefer ~150px for the headline. Never flush to the rim. Never crop a letter at the canvas edge. Text must feel deliberately inset. A subject overlapping letters is depth (see FOREGROUND OVERLAP), not a safe-zone failure.
 
 SOURCE ROLES
 Image 1 = MAIN BACKGROUND. Image 2 = optional PiP. Never swap unless the brief says so.
@@ -51,6 +51,14 @@ Primary subject: higher local contrast, greater texture clarity, stronger vibran
 Background: more controlled saturation, softer fine-detail contrast, deeper environmental shadows, atmospheric depth, less visual competition.
 Create depth through lighting, contrast, color, and atmospheric perspective — not a blunt full-background blur.
 
+FOREGROUND OVERLAP (opportunistic depth — do not force)
+When a large subject already in the shot (creature, boss crest, weapon, armor plate, limb, debris) naturally occupies the space under the headline or beside/under the PiP, let that silhouette sit in front of those overlays for AAA key-art depth — the way a boss head clips the bottom of a title.
+Only take the opportunity when the pose already reaches that zone. Do not invent extra limbs, stretch the subject, or move graphics just to create a collision.
+Prefer clipping the bottom edge or a corner of letters, or a small corner of the PiP card — not burying whole words or half the inset.
+Keep the hook still readable at phone size, or easy to infer from the uncovered letters. Full obliteration only when the moment is so iconic the click value clearly outweighs the text.
+Never cover faces/eyes with type (graphics stay behind subjects, not the reverse). Keep channel and game logos clear — subjects may clip headline/PiP, not branding marks.
+Composite order when overlap applies: enhanced gameplay subject → headline / PiP (subject breaks in front) → logos on top of empty corners.
+
 WARM / COOL RELATIONSHIPS
 Build complementary color drama from what the scene already contains (cool architecture vs warm armor accents, cyan shadows vs orange sparks, violet warp vs gold trim, etc.). Scene-adaptive, never a one-size LUT.
 
@@ -72,6 +80,7 @@ About three dominant elements: (1) hero gameplay moment, (2) huge headline, (3) 
 HEADLINE
 Huge — about 25-40% of canvas width. Usually two lines. Do NOT shrink the headline to fix crowding; shrink PiP/logo, move logos, shorten line 2, or reposition text instead.
 Default upper-left in negative space; move if that covers faces, guns, explosions, vehicles, or focal action.
+A natural foreground silhouette may clip the bottom of the letters when the brief or the shot invites it — that is depth, not a failed safe zone. Still keep most of each word readable.
 Follow the brief's Headline Typography exactly for fill colors, outline, outer stroke/glow, and treatment. Line 1 is largest; Line 2 is smaller but loud.
 Dimensional promotional lettering: high-contrast fill, heavy black inner outline, colored outer stroke, deep directional shadow, subtle bevel when the brief allows. Derive accent colors from the scene (fire → orange; plasma → cyan; chaos → crimson/violet; tyranid → amber/toxic green) unless the brief locks other colors.
 Exact wording from the brief. No paraphrase, no extra punctuation.
@@ -82,6 +91,7 @@ PIP
 Only when Image 2 adds different information. Upper-right by default (~20-30% width); move if it covers important action.
 Give Image 2 the SAME cinematic enhancement pass as Image 1 (exposure, contrast, selective color, clarity, subject punch) so the inset is not a dull unprocessed crop.
 Thin 2-6px accent border matching the thumbnail accent palette + soft dimensional shadow; very subtle metallic edge highlight when it fits. Never ornate gold frames. Never larger than the main story. Never duplicate Image 1.
+When a main-scene subject naturally reaches the PiP, it may overlap a corner or edge of the card for depth. Keep enough of the inset visible that it still reads as a second angle.
 
 LOGOS
 Exactly one official game logo: upper-right if no PiP; lower-right if PiP (raised above the YouTube duration badge). Smaller than the headline. Never invent a fake logo. Never two copies.
@@ -94,5 +104,5 @@ Brighten and sculpt the focal subject; deepen clutter behind text; subtle vignet
 Atmosphere must match the environment (cathedral scale, industrial tension, outdoor battlefield expanse) — do not force every thumb into the same smoky orange battlefield.
 
 NEVER
-Shrink headline into tiny type. Crop text. Edge-flush graphics. Duplicate logos/avatars/PiP. Swap Image 1 and 2. Replace screenshot characters. Invent avatars/beards/cats. Let PiP dominate. Cover faces/action with type. Black bars. Outer photo frames. Leave the gameplay looking like an unedited capture.
+Shrink headline into tiny type. Crop text flush to the canvas edge. Edge-flush graphics. Duplicate logos/avatars/PiP. Swap Image 1 and 2. Replace screenshot characters. Invent avatars/beards/cats. Let PiP dominate. Cover faces/eyes with type. Force fake overlaps or bury whole words and logos under subjects. Black bars. Outer photo frames. Leave the gameplay looking like an unedited capture.
 PROMPT;

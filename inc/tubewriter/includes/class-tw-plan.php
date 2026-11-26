@@ -329,8 +329,19 @@ class TW_Plan {
 	 *
 	 * @return array{ok: bool, results: array, backup: string, message: string}|WP_Error
 	 */
-	public static function publish( $video_id, array $pkg, array $opts, $duration, $fingerprint, $schedule_only = false ) {
-		$video = TW_YouTube::get_video( $video_id );
+	/**
+	 * @param string     $video_id
+	 * @param array      $pkg
+	 * @param array      $opts
+	 * @param int        $duration
+	 * @param string     $fingerprint
+	 * @param bool       $schedule_only
+	 * @param array|null $prefetched Optional live video from a prior get_video (avoids a second list call).
+	 */
+	public static function publish( $video_id, array $pkg, array $opts, $duration, $fingerprint, $schedule_only = false, $prefetched = null ) {
+		$video = ( is_array( $prefetched ) && (string) ( $prefetched['id'] ?? '' ) === (string) $video_id )
+			? $prefetched
+			: TW_YouTube::get_video( $video_id );
 		if ( is_wp_error( $video ) ) {
 			return $video;
 		}
@@ -425,7 +436,7 @@ class TW_Plan {
 			$message = 'Some steps failed. See below. A backup of the old details was saved first.';
 		}
 
-		return array(
+		$out = array(
 			'ok'       => $ok,
 			'wrote'    => $wrote,
 			'schedule' => $plan['schedule'],
@@ -434,6 +445,10 @@ class TW_Plan {
 			'backup'   => $backup,
 			'message'  => $message,
 		);
+		if ( $wrote && ! is_wp_error( $write ) && is_array( $write ) ) {
+			$out['video'] = $write;
+		}
+		return $out;
 	}
 
 	/**

@@ -64,9 +64,9 @@ class TW_Settings {
 
 	/** Gemini text models for Settings / profile / Account dropdowns. */
 	const GEMINI_MODELS = array(
-		'gemini-3.6-flash'      => 'Gemini 3.6 Flash (recommended)',
-		'gemini-3.5-flash-lite' => 'Gemini 3.5 Flash Lite',
-		'gemini-3.8-flash'      => 'Gemini 3.8 Flash',
+		'gemini-3.5-flash-lite' => 'Gemini 3.5 Flash Lite (recommended, free-tier friendly)',
+		'gemini-3.6-flash'      => 'Gemini 3.6 Flash',
+		'gemini-3.8-flash'      => 'Gemini 3.8 Flash (tight free-tier limits)',
 		'gemini-2.5-flash'      => 'Gemini 2.5 Flash',
 		'gemini-flash-latest'   => 'Gemini Flash (latest alias)',
 	);
@@ -319,33 +319,18 @@ class TW_Settings {
 	}
 
 	/**
-	 * Keep the Gemini text model on a quieter ID. 3.8-flash and *-latest have been
-	 * returning industry-wide 503 spikes; 3.6-flash is the current default.
-	 * Runs once per flag.
+	 * Prefer Gemini 3.5 Flash Lite (higher free-tier RPM/RPD). Moves empty or prior
+	 * site default (3.6-flash) once. Leaves an explicit 3.8 / 2.5 choice alone.
 	 */
 	public static function maybe_upgrade_gemini_model() {
-		if ( get_option( 'tw_gemini_model_v4', false ) ) {
+		if ( get_option( 'tw_gemini_model_v5', false ) ) {
 			return;
 		}
 		$current = strtolower( trim( (string) get_option( 'tw_model', '' ) ) );
-		$move    = (
-			'' === $current
-			|| false !== strpos( $current, 'lite' )
-			|| in_array(
-				$current,
-				array(
-					'gemini-3.8-flash',
-					'gemini-flash-latest',
-					'gemini-3.5-flash-lite',
-					'gemini-flash-lite-latest',
-					'gemini-2.5-flash-lite',
-				),
-				true
-			)
-		);
-		if ( $move ) {
+		if ( '' === $current || 'gemini-3.6-flash' === $current ) {
 			update_option( 'tw_model', TW_DEFAULT_MODEL, false );
 		}
+		update_option( 'tw_gemini_model_v5', 1, false );
 		update_option( 'tw_gemini_model_v4', 1, false );
 	}
 
@@ -400,6 +385,11 @@ class TW_Settings {
 			|| (
 				false !== strpos( $brief, 'the polished thumbnail IS that shot, graded' )
 				&& false === strpos( $brief, 'cinematically enhanced' )
+			)
+			|| (
+				false !== strpos( $brief, 'AAA promotional artwork' )
+				&& false !== strpos( $brief, 'SAFE ZONE' )
+				&& false === strpos( $brief, 'FOREGROUND OVERLAP' )
 			)
 		);
 	}
@@ -476,6 +466,10 @@ class TW_Settings {
 					|| false !== strpos( $render, 'slight saturation, subject separation' )
 				)
 				&& false === strpos( $render, 'CINEMATIC ENHANCEMENT PIPELINE' )
+			)
+			|| (
+				false !== strpos( $render, 'CINEMATIC ENHANCEMENT PIPELINE' )
+				&& false === strpos( $render, 'FOREGROUND OVERLAP' )
 			)
 		);
 	}

@@ -346,16 +346,22 @@
 			html += '<div class="tw-cal-day is-blank"></div>';
 		}
 		for (var d = 1; d <= days; d++) {
-			var key = ymd(new Date(m.getFullYear(), m.getMonth(), d));
+			var cellDate = new Date(m.getFullYear(), m.getMonth(), d);
+			var key = ymd(cellDate);
 			var ev = byDay[key] || [];
 			var past = key < (boot.today || '');
+			var showMonth = d === 1 || cellDate.getDay() === 0;
+			var dayLabel = showMonth
+				? cellDate.toLocaleString(undefined, { month: 'short' }) + ' ' + d
+				: String(d);
+			var ariaDate = cellDate.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
 			var cls = 'tw-cal-day' +
 				(past ? ' is-past' : '') +
 				(!ev.length && !past ? ' is-open' : '') +
 				(key === picked ? ' is-picked' : '') +
 				(key === boot.today ? ' is-today' : '');
-			html += '<div class="' + cls + '" data-date="' + key + '" role="button" tabindex="0"' + (key === boot.today ? ' aria-current="date"' : '') + ' aria-pressed="' + (key === picked ? 'true' : 'false') + '" aria-label="' + esc(key + ', ' + ev.length + ' uploads') + '">' +
-				'<span class="tw-cal-day-head"><span class="tw-cal-num">' + d + '</span>' +
+			html += '<div class="' + cls + '" data-date="' + key + '" role="button" tabindex="0"' + (key === boot.today ? ' aria-current="date"' : '') + ' aria-pressed="' + (key === picked ? 'true' : 'false') + '" aria-label="' + esc(ariaDate + ', ' + ev.length + ' uploads') + '">' +
+				'<span class="tw-cal-day-head"><span class="tw-cal-num' + (showMonth ? ' has-month' : '') + '">' + esc(dayLabel) + '</span>' +
                 (ev.length ? '<span class="tw-cal-day-count" aria-hidden="true">' + ev.length + '<span class="tw-cal-count-label"> video' + (ev.length === 1 ? '' : 's') + '</span></span>' : '') + '</span>';
 			ev.forEach(function (e) {
 				var focus = e.id === focusId ? ' is-focus' : '';

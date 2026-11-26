@@ -21,10 +21,19 @@ window.TWAjax = window.TWAjax || {
 			}
 			window.TWToast(bits.join('. ') + '.', 'info');
 		}
-		if (typeof data.quota === 'number' && TW && Number(TW.showQuota)) {
-			var nodes = document.querySelectorAll('.tw-quota');
-			nodes.forEach(function (n) {
-				n.textContent = 'YouTube API today: about ' + data.quota.toLocaleString() + ' / 10,000 units';
+		if (TW && Number(TW.showQuota) && data && (typeof data.quota === 'number' || data.usage)) {
+			var gemini = (data.usage && typeof data.usage.gemini === 'number')
+				? data.usage.gemini
+				: (typeof data.gemini_today === 'number' ? data.gemini_today : null);
+			var yt = typeof data.quota === 'number' ? data.quota : (data.usage && data.usage.youtube);
+			var line = 'Gemini: ' + (gemini !== null ? gemini.toLocaleString() : '?')
+				+ ' requests today / YouTube: ' + (typeof yt === 'number' ? yt.toLocaleString() : '?')
+				+ ' of 10,000 units';
+			if (data.usage && data.usage.warn) {
+				line += ' — past 80%';
+			}
+			document.querySelectorAll('.tw-quota, .tw-quota-line').forEach(function (n) {
+				n.textContent = line;
 			});
 		}
 	}
@@ -181,11 +190,11 @@ window.TWAjax = window.TWAjax || {
 				}
 				if (d.done) {
 					status.textContent = 'Finishing: checking for drafts and scheduled uploads not in the uploads playlist…'
-						+ (TW && Number(TW.showQuota) && typeof d.quota === 'number' ? ' API today: about ' + d.quota + ' units.' : '');
+						+ (TW && Number(TW.showQuota) && typeof d.quota === 'number' ? ' YouTube today: about ' + d.quota + ' / 10,000.' : '');
 					setProgress(channelTotal, channelTotal);
 				} else {
 					status.textContent = 'Syncing… ' + done + (channelTotal ? ' of about ' + channelTotal : '') + ' videos so far.'
-						+ (TW && Number(TW.showQuota) && typeof d.quota === 'number' ? ' API today: about ' + d.quota + ' units.' : '');
+						+ (TW && Number(TW.showQuota) && typeof d.quota === 'number' ? ' YouTube today: about ' + d.quota + ' / 10,000.' : '');
 					setProgress(done, channelTotal);
 				}
 				if (!d.done) {
@@ -858,19 +867,26 @@ window.TWAjax = window.TWAjax || {
 			return;
 		}
 		pullBtn.addEventListener('click', function () {
+			var forcePull = false;
 			if (captionsStatus === 'ok' || captionsStatus === 'none') {
 				if (!window.confirm('You already tried this. Are you sure you want to try again and waste the points?')) {
 					return;
 				}
+				forcePull = true;
 			}
 			busy(pullBtn, true, 'Pulling...');
 			setPullStatus('Pulling captions from YouTube…', 'working');
-			call('captions').then(function (d) {
+			call('captions', { force: forcePull ? '1' : '0' }).then(function (d) {
 				el.transcript.value = d.transcript || '';
 				captionsStatus = d.captions_status === 'ok' || d.captions_status === 'none' ? d.captions_status : captionsStatus;
 				saved.captions_status = captionsStatus;
 				toggleGuide();
 				var n = (d.transcript || '').trim() ? (d.transcript.trim().split(/\n+/).length) : 0;
+				if (d.cached) {
+					setPullStatus(d.message || 'Using saved captions.', captionsStatus === 'none' ? 'error' : 'success');
+					say(d.message || 'Using saved captions (no YouTube call).', captionsStatus === 'none' ? 'error' : 'info');
+					return;
+				}
 				if (captionsStatus === 'none' || !n) {
 					var noneMsg = d.message || 'No caption text came back. Paste a transcript instead.';
 					setPullStatus(noneMsg, 'error');
@@ -955,9 +971,13 @@ window.TWAjax = window.TWAjax || {
 		busy(button, true, 'Writing...');
 		tipNear(button, who + ' is writing. Stay here. This can take 20 to 60 seconds.', 'working');
 		say(who + ' is writing. This can take 20 to 60 seconds. Nothing is saved to YouTube.', 'info', null, true, true);
-		call('generate', { provider: textProvider() }).then(function (d) {
+		var forceEl = $('tw-force-generate');
+		var force = forceEl && forceEl.checked ? '1' : '0';
+		call('generate', { provider: textProvider(), force: force }).then(function (d) {
 			S.undoPkg = undoPkg;
-			spent.generate = true;
+			if (!d.from_cache) {
+				spent.generate = true;
+			}
 			saved.ai_generated = 1;
 			fillDetails(d.pkg);
 			showUndo(true);
@@ -965,7 +985,10 @@ window.TWAjax = window.TWAjax || {
 				saveDraft(true).catch(function () {});
 			}
 			go(2, { stay: true });
-			say('Done with ' + who + '. The draft below was replaced. Your starting title, description and notes are still above. Nothing was saved to YouTube.', 'success', d.warnings, true);
+			var doneMsg = d.from_cache
+				? 'Loaded a cached AI package for these inputs (no API call). Check Force regenerate if you want a fresh write.'
+				: 'Done with ' + who + '. The draft below was replaced. Your starting title, description and notes are still above. Nothing was saved to YouTube.';
+			say(doneMsg, 'success', d.warnings, true);
 			tipNear(button, 'Draft ready in Details below. Review it, then click Next.', 'success');
 			hintNext(3);
 		}).catch(function (e) {
@@ -3236,6 +3259,15 @@ window.TWAjax = window.TWAjax || {
 			end.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 	}
 
+	/** Month on week starts, the first visible day, and each 1st — bare numbers stay readable while scrolling. */
+	function calDayNumLabel(cellDate, isFirstVisible) {
+		var day = cellDate.getDate();
+		if (isFirstVisible || day === 1 || cellDate.getDay() === 0) {
+			return cellDate.toLocaleString(undefined, { month: 'short' }) + ' ' + day;
+		}
+		return String(day);
+	}
+
 	function activeCalView() {
 		return radio('tw-sched-mode') === 'set' ? (S.calView || 'upcoming') : 'month';
 	}
@@ -3331,8 +3363,11 @@ window.TWAjax = window.TWAjax || {
 			var key = ymd(cellDate);
 			var ev = byDay[key] || [];
 			var past = key < boot.today;
+			var showMonth = d === 0 || cellDate.getDate() === 1 || cellDate.getDay() === 0;
+			var dayLabel = calDayNumLabel(cellDate, d === 0);
+			var ariaDate = cellDate.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
 			var cls = 'tw-cal-day' + (past ? ' is-past' : '') + (!ev.length && !past ? ' is-open' : '') + (key === picked ? ' is-picked' : '') + (key === boot.today ? ' is-today' : '');
-			html += '<div class="' + cls + '" data-date="' + key + '" role="button" tabindex="' + (past || !canSchedule ? '-1' : '0') + '" aria-disabled="' + (past || !canSchedule ? 'true' : 'false') + '" aria-pressed="' + (key === picked ? 'true' : 'false') + '" aria-label="' + esc(key + ', ' + ev.length + ' uploads') + '"><span class="tw-cal-day-head"><span class="tw-cal-num">' + cellDate.getDate() + '</span>' + (ev.length ? '<span class="tw-cal-day-count" aria-hidden="true">' + ev.length + '<span class="tw-cal-count-label"> video' + (ev.length === 1 ? '' : 's') + '</span></span>' : '') + '</span>';
+			html += '<div class="' + cls + '" data-date="' + key + '" role="button" tabindex="' + (past || !canSchedule ? '-1' : '0') + '" aria-disabled="' + (past || !canSchedule ? 'true' : 'false') + '" aria-pressed="' + (key === picked ? 'true' : 'false') + '" aria-label="' + esc(ariaDate + ', ' + ev.length + ' uploads') + '"><span class="tw-cal-day-head"><span class="tw-cal-num' + (showMonth ? ' has-month' : '') + '">' + esc(dayLabel) + '</span>' + (ev.length ? '<span class="tw-cal-day-count" aria-hidden="true">' + ev.length + '<span class="tw-cal-count-label"> video' + (ev.length === 1 ? '' : 's') + '</span></span>' : '') + '</span>';
 			ev.forEach(function (e) {
 				var mine = e.id === boot.videoId ? ' is-mine' : '';
 				var thumb = e.thumb ? '<img class="tw-chip-thumb" src="' + esc(e.thumb) + '" alt="" loading="lazy">' : '';
@@ -3480,41 +3515,218 @@ window.TWAjax = window.TWAjax || {
 
 	/* ================================================================ step 6 */
 
+	function fixTargetForError(msg) {
+		var m = String(msg || '').toLowerCase();
+		if (m.indexOf('playlist') !== -1) {
+			return {
+				step: 4,
+				focus: (m.indexOf('title') !== -1 || m.indexOf('give the new') !== -1) ? 'tw-pl-title' : 'tw-pl-select',
+				key: 'playlist'
+			};
+		}
+		if (m.indexOf('schedule') !== -1 || m.indexOf('go live') !== -1 || m.indexOf('date and time') !== -1) {
+			return { step: 5, focus: 'tw-sched-date', key: 'schedule' };
+		}
+		if (m.indexOf('title') !== -1) {
+			return { step: 2, focus: 'tw-title', key: 'title' };
+		}
+		if (m.indexOf('description') !== -1 || m.indexOf('chapter') !== -1) {
+			return { step: 2, focus: 'tw-body', key: 'description' };
+		}
+		if (m.indexOf('tag') !== -1 || m.indexOf('hashtag') !== -1) {
+			return { step: 2, focus: 'tw-tags', key: 'tags' };
+		}
+		return null;
+	}
+
+	function fixTargetForRow(key) {
+		var map = {
+			playlist: { step: 4, focus: 'tw-pl-select', key: 'playlist' },
+			schedule: { step: 5, focus: 'tw-sched-date', key: 'schedule' },
+			title: { step: 2, focus: 'tw-title', key: 'title' },
+			description: { step: 2, focus: 'tw-body', key: 'description' },
+			tags: { step: 2, focus: 'tw-tags', key: 'tags' },
+			category: { step: 2, focus: 'tw-category', key: 'category' },
+			language: { step: 2, focus: 'tw-language', key: 'language' },
+			audio: { step: 2, focus: 'tw-language', key: 'audio' }
+		};
+		return map[key] || null;
+	}
+
+	function goFix(target) {
+		if (!target || !target.step) {
+			return;
+		}
+		go(target.step);
+		if (target.key === 'playlist') {
+			togglePlaylist();
+		}
+		if (target.key === 'schedule') {
+			var setMode = document.querySelector('input[name="tw-sched-mode"][value="set"]');
+			if (setMode && setMode.checked) {
+				var setBox = $('tw-sched-set');
+				if (setBox) {
+					setBox.hidden = false;
+				}
+			}
+		}
+		window.setTimeout(function () {
+			var node = target.focus ? $(target.focus) : null;
+			if (!node) {
+				node = document.querySelector('.tw-step[data-step="' + target.step + '"]');
+			}
+			if (!node) {
+				return;
+			}
+			try {
+				if (typeof node.focus === 'function') {
+					node.focus({ preventScroll: true });
+				}
+			} catch (err) { /* older browsers */ }
+			node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+		}, 80);
+	}
+
+	function playlistPickOptionsHtml() {
+		var list = S.playlists || [];
+		var want = el.plSelect.dataset.want || el.plSelect.value || '';
+		return '<option value="">Pick a playlist...</option>' + list.map(function (p) {
+			return '<option value="' + esc(p.id) + '"' + (p.id === want ? ' selected' : '') + '>' +
+				esc(p.title) + ' (' + p.count + ' videos, ' + esc(p.privacy) + ')</option>';
+		}).join('');
+	}
+
+	function applyPlaylistFromReview(id) {
+		setRadio('tw-pl-mode', 'existing');
+		togglePlaylist();
+		el.plSelect.dataset.want = id;
+		if (S.playlists) {
+			el.plSelect.innerHTML = playlistPickOptionsHtml();
+		}
+		el.plSelect.value = id;
+		return runReview();
+	}
+
+	function applyPlaylistNoneFromReview() {
+		setRadio('tw-pl-mode', 'none');
+		togglePlaylist();
+		el.plSelect.dataset.want = '';
+		el.plSelect.value = '';
+		return runReview();
+	}
+
+	function renderReviewPlan(plan) {
+		var h = '';
+		if (plan.errors.length) {
+			h += '<div class="tw-msg tw-msg-error"><strong>Fix required before publishing.</strong><ul>';
+			plan.errors.forEach(function (x) {
+				var fix = fixTargetForError(x);
+				var needsPick = /pick a playlist/i.test(x);
+				h += '<li>';
+				if (fix) {
+					h += '<button type="button" class="tw-fix-link" data-fix-step="' + fix.step + '" data-fix-focus="' + esc(fix.focus) + '" data-fix-key="' + esc(fix.key) + '">' +
+						esc(x) + '</button>';
+				} else {
+					h += esc(x);
+				}
+				if (needsPick) {
+					h += '<div class="tw-fix-inline" data-fix-playlist>' +
+						'<label for="tw-review-pl-select">Playlist</label>' +
+						'<div class="tw-inline">' +
+						'<select id="tw-review-pl-select">' + playlistPickOptionsHtml() + '</select>' +
+						'<button type="button" class="button" data-fix-pl-none>Leave playlists as they are</button>' +
+						'</div>' +
+						'<p class="description">Or <button type="button" class="tw-fix-link" data-fix-step="4" data-fix-focus="tw-pl-select" data-fix-key="playlist">open the Playlist step</button>.</p>' +
+						'</div>';
+				}
+				h += '</li>';
+			});
+			h += '</ul></div>';
+		}
+		if (plan.warnings.length) {
+			h += '<div class="tw-msg tw-msg-info"><strong>Heads up:</strong><ul>' + plan.warnings.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>';
+		}
+		var outcome = planOutcome(plan);
+		if (outcome.kind === 'scheduled' || outcome.kind === 'keep_scheduled') {
+			h += '<div class="tw-msg tw-msg-warning"><strong>' + esc(outcome.headline) + '</strong><p>' + esc(outcome.detail) + '</p></div>';
+		} else if (outcome.kind === 'live_now') {
+			h += '<div class="tw-msg tw-msg-success"><strong>' + esc(outcome.headline) + '</strong><p>' + esc(outcome.detail) + '</p></div>';
+		}
+		h += '<table class="widefat tw-diff"><thead><tr><th>Field</th><th>On YouTube now</th><th>After publishing</th></tr></thead><tbody>';
+		plan.rows.forEach(function (r) {
+			var rowErr = plan.errors.some(function (err) {
+				return String(err).toLowerCase().indexOf(String(r.label).toLowerCase()) !== -1;
+			});
+			var fix = rowErr ? fixTargetForRow(r.key) : null;
+			var cls = rowErr ? 'is-error' : (r.changed ? 'is-changed' : 'is-same');
+			if (fix) {
+				cls += ' tw-fix-row';
+			}
+			var badge = rowErr
+				? ' <span class="tw-badge tw-badge-error">Error</span>'
+				: (r.changed
+					? ' <span class="tw-badge tw-badge-changed">' + (r.current ? 'Changed' : 'Added') + '</span>'
+					: ' <span class="description">no change</span>');
+			var attrs = fix
+				? ' tabindex="0" role="button" data-fix-step="' + fix.step + '" data-fix-focus="' + esc(fix.focus) + '" data-fix-key="' + esc(fix.key) + '" title="Go fix this"'
+				: '';
+			h += '<tr class="' + cls + '"' + attrs + '><th>' + esc(r.label) + badge + '</th>' +
+				'<td><div class="tw-cell">' + esc(r.current || '(empty)') + '</div></td>' +
+				'<td><div class="tw-cell">' + esc(r.next || '(empty)') + '</div></td></tr>';
+		});
+		h += '</tbody></table>';
+		el.review.innerHTML = h;
+
+		el.review.querySelectorAll('[data-fix-step]').forEach(function (node) {
+			function activate(ev) {
+				if (ev.type === 'keydown' && ev.key !== 'Enter' && ev.key !== ' ') {
+					return;
+				}
+				ev.preventDefault();
+				goFix({
+					step: parseInt(node.getAttribute('data-fix-step'), 10),
+					focus: node.getAttribute('data-fix-focus') || '',
+					key: node.getAttribute('data-fix-key') || ''
+				});
+			}
+			node.addEventListener('click', activate);
+			if (node.getAttribute('role') === 'button') {
+				node.addEventListener('keydown', activate);
+			}
+		});
+
+		var plFix = el.review.querySelector('[data-fix-playlist]');
+		if (plFix) {
+			var pick = plFix.querySelector('#tw-review-pl-select');
+			if (pick) {
+				pick.addEventListener('change', function () {
+					if (!pick.value) {
+						return;
+					}
+					applyPlaylistFromReview(pick.value);
+				});
+			}
+			var noneBtn = plFix.querySelector('[data-fix-pl-none]');
+			if (noneBtn) {
+				noneBtn.addEventListener('click', function () {
+					applyPlaylistNoneFromReview();
+				});
+			}
+		}
+		updateNav();
+	}
+
 	function runReview() {
 		el.review.innerHTML = '<p class="description">Checking against what is on YouTube right now...</p>';
 		return call('review', { pkg: JSON.stringify(pkgFromForm()), opts: JSON.stringify(optsFromForm()) }).then(function (plan) {
 			S.plan = plan;
-			var h = '';
-			if (plan.errors.length) {
-				h += '<div class="tw-msg tw-msg-error"><strong>Fix required before publishing.</strong><ul>' + plan.errors.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>';
-			}
-			if (plan.warnings.length) {
-				h += '<div class="tw-msg tw-msg-info"><strong>Heads up:</strong><ul>' + plan.warnings.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>';
-			}
-			var outcome = planOutcome(plan);
-			if (outcome.kind === 'scheduled' || outcome.kind === 'keep_scheduled') {
-				h += '<div class="tw-msg tw-msg-warning"><strong>' + esc(outcome.headline) + '</strong><p>' + esc(outcome.detail) + '</p></div>';
-			} else if (outcome.kind === 'live_now') {
-				h += '<div class="tw-msg tw-msg-success"><strong>' + esc(outcome.headline) + '</strong><p>' + esc(outcome.detail) + '</p></div>';
-			}
-			h += '<table class="widefat tw-diff"><thead><tr><th>Field</th><th>On YouTube now</th><th>After publishing</th></tr></thead><tbody>';
-			plan.rows.forEach(function (r) {
-				var rowErr = plan.errors.some(function (err) {
-					return String(err).toLowerCase().indexOf(String(r.label).toLowerCase()) !== -1;
-				});
-				var cls = rowErr ? 'is-error' : (r.changed ? 'is-changed' : 'is-same');
-				var badge = rowErr
-					? ' <span class="tw-badge tw-badge-error">Error</span>'
-					: (r.changed
-						? ' <span class="tw-badge tw-badge-changed">' + (r.current ? 'Changed' : 'Added') + '</span>'
-						: ' <span class="description">no change</span>');
-				h += '<tr class="' + cls + '"><th>' + esc(r.label) + badge + '</th>' +
-					'<td><div class="tw-cell">' + esc(r.current || '(empty)') + '</div></td>' +
-					'<td><div class="tw-cell">' + esc(r.next || '(empty)') + '</div></td></tr>';
+			var needsPl = plan.errors.some(function (x) {
+				return /pick a playlist/i.test(String(x));
 			});
-			h += '</tbody></table>';
-			el.review.innerHTML = h;
-			updateNav();
+			var ready = needsPl ? loadPlaylists(false) : Promise.resolve();
+			return ready.then(function () {
+				renderReviewPlan(plan);
+			});
 		}).catch(function (e) {
 			el.review.innerHTML = '';
 			say(e.message, 'error');
@@ -3627,6 +3839,9 @@ window.TWAjax = window.TWAjax || {
 		}).then(function (d) {
 			S.plan = null;
 			S.published = !!d.ok;
+			if (d.ok) {
+				S.events = null;
+			}
 			$('tw-confirm').hidden = true;
 			el.results.hidden = false;
 			var back = boot.backUrl ? '<a class="button button-primary button-hero" href="' + esc(boot.backUrl) + '">Done — back to videos</a> ' : '';

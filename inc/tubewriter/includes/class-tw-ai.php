@@ -24,10 +24,38 @@ class TW_AI {
 		self::$last_usage = $usage;
 	}
 
-	/** Tried in order when the chosen text model is busy. Prefer quieter models; 3.8 / *-latest spike hard. */
-	const TEXT_FALLBACKS = array(
-		'gemini-3.6-flash',
-		'gemini-3.5-flash-lite',
+	/** Structured package JSON for generateContent (titles, body, chapters, tags, hashtags). */
+	const PACKAGE_SCHEMA = array(
+		'type'       => 'OBJECT',
+		'properties' => array(
+			'titles'           => array(
+				'type'  => 'ARRAY',
+				'items' => array( 'type' => 'STRING' ),
+			),
+			'suggested_title'  => array( 'type' => 'STRING' ),
+			'body'             => array( 'type' => 'STRING' ),
+			'chapters_heading' => array( 'type' => 'STRING' ),
+			'chapters'         => array(
+				'type'  => 'ARRAY',
+				'items' => array(
+					'type'       => 'OBJECT',
+					'properties' => array(
+						'time'  => array( 'type' => 'STRING' ),
+						'label' => array( 'type' => 'STRING' ),
+					),
+					'required'   => array( 'time', 'label' ),
+				),
+			),
+			'tags'             => array(
+				'type'  => 'ARRAY',
+				'items' => array( 'type' => 'STRING' ),
+			),
+			'hashtags'         => array(
+				'type'  => 'ARRAY',
+				'items' => array( 'type' => 'STRING' ),
+			),
+		),
+		'required'   => array( 'titles', 'suggested_title', 'body', 'chapters', 'tags', 'hashtags' ),
 	);
 
 	/** JSON contract appended after the channel voice prompt. Built from identity. */
@@ -79,19 +107,136 @@ TXT;
 		'required'   => array( 'composition', 'base_imagery', 'inset', 'game_name', 'line_1', 'line_2' ),
 	);
 
-	/** Shared context block: what's on YouTube now, the notes, and the transcript. */
+	/**
+	 * Trim transcript for AI: collapse whitespace, drop pure timestamp lines, hard-cap length.
+	 * Keeps chapter-friendly times that sit on the same line as speech.
+	 */
+	public static function clean_transcript_for_ai( $transcript, $max_chars = 24000 ) {
+		$text = str_replace( array( "\r\n", "\r" ), "\n", (string) $transcript );
+		$lines = preg_split( '/\n+/', $text ) ?: array();
+		$out   = array();
+		foreach ( $lines as $line ) {
+			$line = trim( preg_replace( '/[ \t]+/', ' ', $line ) );
+			if ( '' === $line ) {
+				continue;
+			}
+			// Drop filler-only / timestamp-only cue lines.
+			if ( preg_match( '/^\d+$/', $line ) ) {
+				continue;
+			}
+			if ( preg_match( '/^\d{1,2}:\d{2}(:\d{2})?([.,]\d+)?\s*(-->|-)\s*\d{1,2}:\d{2}/', $line ) ) {
+				continue;
+			}
+			if ( preg_match( '/^(um+|uh+|ah+|hmm+)\W*$/i', $line ) ) {
+				continue;
+			}
+			$out[] = $line;
+		}
+		$clean = trim( implode( "\n", $out ) );
+		$clean = preg_replace( "/\n{3,}/", "\n\n", $clean );
+		$max_chars = max( 2000, (int) $max_chars );
+		if ( mb_strlen( $clean ) > $max_chars ) {
+			$clean = mb_substr( $clean, 0, $max_chars ) . "\n…[transcript truncated for AI]";
+		}
+		return $clean;
+	}
+
+	/** Shared context block: what's on YouTube now, the notes, and a cleaned transcript. */
 	private static function context( array $input ) {
-		$transcript = trim( $input['transcript'] );
+		$transcript = self::clean_transcript_for_ai( $input['transcript'] ?? '' );
+		$desc       = mb_substr( trim( (string) ( $input['current_description'] ?? '' ) ), 0, 6000 );
+		$notes      = mb_substr( trim( (string) ( $input['notes'] ?? '' ) ), 0, 4000 );
 		return "VIDEO LENGTH: " . ( $input['duration_label'] ?: 'unknown' ) . "\n\n"
 			. "STARTING TITLE: " . ( $input['current_title'] ?: '(none)' ) . "\n\n"
-			. "STARTING DESCRIPTION:\n" . ( trim( $input['current_description'] ) ?: '(empty)' ) . "\n\n"
-			. "CREATOR NOTES (trust these over everything else):\n" . ( trim( $input['notes'] ) ?: '(none)' ) . "\n\n"
-			. "TRANSCRIPT WITH TIMESTAMPS:\n" . ( '' !== $transcript ? $transcript : '(no transcript for this video)' );
+			. "STARTING DESCRIPTION:\n" . ( $desc !== '' ? $desc : '(empty)' ) . "\n\n"
+			. "CREATOR NOTES (trust these over everything else):\n" . ( $notes !== '' ? $notes : '(none)' ) . "\n\n"
+			. "TRANSCRIPT (cleaned):\n" . ( '' !== $transcript ? $transcript : '(no transcript for this video)' );
+	}
+
+	/**
+	 * Cache key for a generate package: cleaned inputs + voice prompt + model + provider.
+	 *
+	 * @param array  $input
+	 * @param string $provider gemini|openai
+	 * @return string 32-char md5
+	 */
+	public static function package_cache_key( array $input, $provider = 'gemini' ) {
+		$provider = self::text_provider( $provider );
+		$model    = ( 'openai' === $provider ) ? TW_Settings::get( 'openai_model' ) : TW_Settings::get( 'model' );
+		$voice    = TW_Settings::prompt_for_ai( 'prompt' );
+		$blob     = wp_json_encode(
+			array(
+				't' => self::clean_transcript_for_ai( $input['transcript'] ?? '' ),
+				'n' => trim( (string) ( $input['notes'] ?? '' ) ),
+				's' => trim( (string) ( $input['current_title'] ?? '' ) ),
+				'd' => trim( (string) ( $input['current_description'] ?? '' ) ),
+				'l' => (string) ( $input['duration_label'] ?? '' ),
+				'v' => $voice,
+				'm' => $model,
+				'p' => $provider,
+			)
+		);
+		return md5( (string) $blob );
+	}
+
+	/**
+	 * @param string $key
+	 * @return array|null Parsed package or null.
+	 */
+	public static function get_cached_package( $key ) {
+		$key = preg_replace( '/[^a-f0-9]/', '', (string) $key );
+		if ( strlen( $key ) !== 32 ) {
+			return null;
+		}
+		$cached = TW_Store::get( 'ai_pkg_' . $key, null );
+		if ( ! is_array( $cached ) || empty( $cached['pkg'] ) || ! is_array( $cached['pkg'] ) ) {
+			return null;
+		}
+		return $cached['pkg'];
+	}
+
+	/**
+	 * @param string $key
+	 * @param array  $pkg
+	 */
+	public static function set_cached_package( $key, array $pkg ) {
+		$key = preg_replace( '/[^a-f0-9]/', '', (string) $key );
+		if ( strlen( $key ) !== 32 ) {
+			return;
+		}
+		TW_Store::set(
+			'ai_pkg_' . $key,
+			array(
+				'pkg'  => $pkg,
+				'at'   => time(),
+			)
+		);
 	}
 
 	/** First draft from transcript, notes and what's already on YouTube. */
-	public static function generate( array $input, $provider = 'gemini' ) {
-		return self::call( self::context( $input ), null, false, $provider );
+	public static function generate( array $input, $provider = 'gemini', $force = false ) {
+		$provider = self::text_provider( $provider );
+		$key      = self::package_cache_key( $input, $provider );
+		if ( ! $force ) {
+			$hit = self::get_cached_package( $key );
+			if ( is_array( $hit ) ) {
+				self::$last_usage = array(
+					'provider'     => $provider,
+					'model'        => 'cache',
+					'prompt'       => 0,
+					'completion'   => 0,
+					'total'        => 0,
+					'reused_cache' => 1,
+					'from_cache'   => 1,
+				);
+				return $hit;
+			}
+		}
+		$pkg = self::call( self::context( $input ), null, false, $provider );
+		if ( ! is_wp_error( $pkg ) && is_array( $pkg ) ) {
+			self::set_cached_package( $key, $pkg );
+		}
+		return $pkg;
 	}
 
 	/** Apply a tweak request to the current package. Returns a full new package. */
@@ -790,11 +935,11 @@ TXT;
 		$body  = trim( (string) ( $pkg['body'] ?? '' ) );
 		$shot_count = count( $images );
 		if ( $shot_count > 1 ) {
-			$shots = 'Two inspiration screenshots are attached, in order. Image 1 is always the full-frame background photo. Image 2 is always the picture-in-picture photo. Never swap them. Never set inset to "No inset". Keep Image 1 wide — do not describe a zoomed crop that cuts off the sides. base_imagery must name the actual characters and moment visible in Image 1 so the render can preserve them (faces, outfits, poses), plus the combat focus and any energy/fire/plasma/atmosphere already present. inset describes Image 2 only. Do not invent a new foreground hero. Inspect the lower left of Image 1. Keep a creator-avatar overlay only if one is already drawn there. If that corner is empty gameplay, composition must say channel logo only. Never invent a bald man, anime commander, or mascot. Exactly one game logo. Keep custom graphics ~100-150px inside every edge. Headline stays huge.';
+			$shots = 'Two inspiration screenshots are attached, in order. Image 1 is always the full-frame background photo. Image 2 is always the picture-in-picture photo. Never swap them. Never set inset to "No inset". Keep Image 1 wide — do not describe a zoomed crop that cuts off the sides. base_imagery must name the actual characters and moment visible in Image 1 so the render can preserve them (faces, outfits, poses), plus the combat focus and any energy/fire/plasma/atmosphere already present. inset describes Image 2 only. Do not invent a new foreground hero. If a large subject already reaches under the headline zone or toward the PiP, composition may note an opportunistic foreground overlap (subject in front of text/PiP) — do not force it; keep the hook readable. Inspect the lower left of Image 1. Keep a creator-avatar overlay only if one is already drawn there. If that corner is empty gameplay, composition must say channel logo only. Never invent a bald man, anime commander, or mascot. Exactly one game logo. Keep custom graphics ~100-150px inside every edge. Headline stays huge.';
 		} elseif ( 1 === $shot_count ) {
-			$shots = 'Only one screenshot is attached. It is the full-frame main background. Keep it wide — do not describe a zoomed crop that cuts off the sides. Set inset to "No inset". base_imagery must name the actual characters and moment visible in Image 1 so the render can preserve them, plus the combat focus and any energy/fire/plasma/atmosphere already present. Do not invent a new foreground hero. Inspect the lower left. Keep a creator-avatar overlay only if one is already drawn there. If that corner is empty gameplay, composition must say channel logo only. Never invent a bald man, anime commander, or mascot. Exactly one game logo. Keep custom graphics ~100-150px inside every edge. Headline stays huge.';
+			$shots = 'Only one screenshot is attached. It is the full-frame main background. Keep it wide — do not describe a zoomed crop that cuts off the sides. Set inset to "No inset". base_imagery must name the actual characters and moment visible in Image 1 so the render can preserve them, plus the combat focus and any energy/fire/plasma/atmosphere already present. Do not invent a new foreground hero. If a large subject already reaches under the headline zone, composition may note an opportunistic foreground overlap (subject in front of text) — do not force it; keep the hook readable. Inspect the lower left. Keep a creator-avatar overlay only if one is already drawn there. If that corner is empty gameplay, composition must say channel logo only. Never invent a bald man, anime commander, or mascot. Exactly one game logo. Keep custom graphics ~100-150px inside every edge. Headline stays huge.';
 		} else {
-			$shots = 'No screenshots are attached. Invent the full-bleed gameplay background from the draft title, description, transcript and timestamps. Set inset to "No inset". base_imagery must describe a vivid AAA-promotional scene that fits this video. Lower left is channel logo only. Never invent an avatar. Exactly one game logo. Keep custom graphics ~100-150px inside every edge.';
+			$shots = 'No screenshots are attached. Invent the full-bleed gameplay background from the draft title, description, transcript and timestamps. Set inset to "No inset". base_imagery must describe a vivid AAA-promotional scene that fits this video. When inventing a large foreground subject that naturally reaches the title zone, composition may allow an opportunistic overlap on the headline — do not force it; keep the hook readable. Lower left is channel logo only. Never invent an avatar. Exactly one game logo. Keep custom graphics ~100-150px inside every edge.';
 		}
 		$user  = "DRAFT TITLE: " . ( $title !== '' ? $title : ( $input['current_title'] ?: '(none)' ) ) . "\n\n"
 			. "DRAFT DESCRIPTION BODY:\n" . ( $body !== '' ? mb_substr( $body, 0, 2500 ) : '(empty)' ) . "\n\n"
@@ -928,7 +1073,7 @@ TXT;
 			. "\n"
 			. "Headline Typography:\n"
 			. "\n"
-			. "Line 1 is larger than Line 2. Both lines are huge and mobile-readable (~25-40% of canvas width). Sit in open negative space (default upper-left if clear), about 100-150px in from the edges, with clear empty gameplay around them. No letter is cut off. Do not shrink these lines to make room — shrink the PiP or logo instead. A slight dynamic tilt is fine.\n"
+			. "Line 1 is larger than Line 2. Both lines are huge and mobile-readable (~25-40% of canvas width). Sit in open negative space (default upper-left if clear), about 100-150px in from the edges. A natural foreground subject may clip the bottom of the letters or a PiP corner for depth when the shot already reaches there — keep the words readable or easy to infer; do not bury logos or faces. No letter is cut off by the canvas edge. Do not shrink these lines to make room — shrink the PiP or logo instead. A slight dynamic tilt is fine.\n"
 			. "\n"
 			. 'Line 1: ' . $line1 . "\n"
 			. "\n"
@@ -1260,11 +1405,11 @@ TXT;
 		$intensity  = self::normalize_enhance_intensity( $intensity );
 
 		if ( $shot_count > 1 ) {
-			$shots = 'MODE A. Two reference screenshots are attached as shot1.png then shot2.png. Cinematically enhance BOTH shots to AAA promotional quality — the finished card must still be those photos, not a redesign. Keep every character from shot1 (faces, outfits, poses, silhouettes); do not replace them with lookalikes. Relight, selectively grade, and punch up existing combat/atmosphere before adding type. shot1/Image 1 = ONE full-frame background (keep left and right sides; do not zoom-crop). shot2/Image 2 = distinct PiP card (~20-30% width) with the same enhancement pass, thin 2-6px accent border, usually upper-right. Never swap them. Never blend Image 2 into the background. Do not invent a hero or avatar. Headline stays huge, ~100-150px in.';
+			$shots = 'MODE A. Two reference screenshots are attached as shot1.png then shot2.png. Cinematically enhance BOTH shots to AAA promotional quality — the finished card must still be those photos, not a redesign. Keep every character from shot1 (faces, outfits, poses, silhouettes); do not replace them with lookalikes. Relight, selectively grade, and punch up existing combat/atmosphere before adding type. shot1/Image 1 = ONE full-frame background (keep left and right sides; do not zoom-crop). shot2/Image 2 = distinct PiP card (~20-30% width) with the same enhancement pass, thin 2-6px accent border, usually upper-right. Never swap them. Never blend Image 2 into the background. When a large subject in shot1 already reaches the headline or PiP, let it overlap those overlays for depth if it stays readable — do not force it. Do not invent a hero or avatar. Headline stays huge, ~100-150px in.';
 		} elseif ( 1 === $shot_count ) {
-			$shots = 'MODE A. One reference screenshot is attached as shot1.png. Cinematically enhance it to AAA promotional quality while keeping it recognizable as that shot. Keep every character (faces, outfits, poses); do not replace them with lookalikes. Relight, selectively grade, and punch up existing combat/atmosphere before adding type. It is ONE full-frame background (keep left and right sides; do not zoom-crop). No picture-in-picture. Do not invent a hero or avatar. Headline stays huge, ~100-150px in.';
+			$shots = 'MODE A. One reference screenshot is attached as shot1.png. Cinematically enhance it to AAA promotional quality while keeping it recognizable as that shot. Keep every character (faces, outfits, poses); do not replace them with lookalikes. Relight, selectively grade, and punch up existing combat/atmosphere before adding type. It is ONE full-frame background (keep left and right sides; do not zoom-crop). No picture-in-picture. When a large subject already reaches the headline, let it clip the letters for depth if they stay readable — do not force it. Do not invent a hero or avatar. Headline stays huge, ~100-150px in.';
 		} else {
-			$shots = 'MODE B. No screenshots are attached. Invent ONE full-bleed gameplay background from the brief as AAA promotional key art. No picture-in-picture. Headline stays huge, ~100-150px in. Do not invent an avatar.';
+			$shots = 'MODE B. No screenshots are attached. Invent ONE full-bleed gameplay background from the brief as AAA promotional key art. No picture-in-picture. Opportunistic foreground overlap on the headline is fine when the subject naturally reaches it and the words stay readable. Headline stays huge, ~100-150px in. Do not invent an avatar.';
 		}
 		if ( $has_logos ) {
 			$shots .= ' Do not paint channel/game logos — the app pastes those later. Leave those corners empty.';
@@ -1277,11 +1422,11 @@ TXT;
 			? 'Paint on a 1536x1024 canvas. The top and bottom are then trimmed and the picture is saved at 1920x1080, which is 16:9. Keep every graphic at least 180px inside this taller canvas so the trim still leaves ~100-150px padding on the final 16:9 frame. Leave empty gameplay on the left and right.'
 			: 'Paint on a ' . $size . ' canvas. That is exact 16:9. It is saved at 1920x1080. Keep every graphic ~100-150px from every edge. Prefer about 150px for the headline. Leave empty gameplay breathing room on the left and right.';
 		$edge_safe = $has_logos
-			? '[FINAL CHECK] Gameplay looks expensive and dimensional, not a flat raw screenshot. Screenshot characters preserved. One continuous background to the rim. No doubled photo frame. No zoom-cropped sides. Huge headline. Custom graphics ~100-150px inset. Do not paint corner logos — leave those corners empty for the app. Readable at mobile size.'
-			: '[FINAL CHECK] Gameplay looks expensive and dimensional, not a flat raw screenshot. Screenshot characters preserved. One continuous background to the rim. No doubled photo frame. No zoom-cropped sides. Huge headline. Channel logo, game logo, and inset ~100-150px inset. Exactly one of each logo. Readable at mobile size.';
+			? '[FINAL CHECK] Gameplay looks expensive and dimensional, not a flat raw screenshot. Screenshot characters preserved. One continuous background to the rim. No doubled photo frame. No zoom-cropped sides. Huge headline. Custom graphics ~100-150px inset. Natural subject-over-text/PiP overlap only when earned and still readable. Do not paint corner logos — leave those corners empty for the app. Readable at mobile size.'
+			: '[FINAL CHECK] Gameplay looks expensive and dimensional, not a flat raw screenshot. Screenshot characters preserved. One continuous background to the rim. No doubled photo frame. No zoom-cropped sides. Huge headline. Channel logo, game logo, and inset ~100-150px inset. Exactly one of each logo. Natural subject-over-text/PiP overlap only when earned and still readable. Readable at mobile size.';
 		return $standing . "\n\n"
 			. self::enhance_intensity_block( $intensity ) . "\n\n"
-			. $frame . " Keep every letter inside its content box. Do not clip a letter.\n\n"
+			. $frame . " Keep every letter inside the canvas. Do not crop a letter at the frame edge. A subject may overlap letters for depth when appropriate.\n\n"
 			. $shots . "\n\n"
 			. "APPROVED THUMBNAIL BRIEF:\n" . trim( (string) $description )
 			. ( $has_logos ? "\n\n" . $logo_block : '' )
@@ -1631,28 +1776,123 @@ TXT;
 		if ( null === $system ) {
 			$system = TW_Settings::prompt_for_ai( 'prompt' ) . self::output_contract();
 		}
+		$use_schema = ! $raw && null !== $system && false !== strpos( (string) $system, 'OUTPUT FORMAT' );
 		if ( 'openai' === self::text_provider( $provider ) ) {
 			$result = self::openai_chat( TW_Settings::get( 'openai_model' ), $system, $user_text, $raw );
 		} else {
+			$gen = array(
+				'responseMimeType' => 'application/json',
+				'temperature'      => 0.9,
+				'maxOutputTokens'  => 8192,
+			);
+			if ( $use_schema || ! $raw ) {
+				$gen['responseSchema'] = self::PACKAGE_SCHEMA;
+			}
 			$result = self::request(
 				TW_Settings::get( 'model' ),
 				$system,
 				array( array( 'text' => $user_text ) ),
-				array(
-					'responseMimeType' => 'application/json',
-					'temperature'      => 0.9,
-					'maxOutputTokens'  => 8192,
-				),
+				$gen,
 				$raw ? true : false
 			);
 			if ( is_wp_error( $result ) ) {
+				// Rate limits must surface clearly — do not cascade to other models or OpenAI.
+				if ( 'tw_ai_rate' === $result->get_error_code() ) {
+					return $result;
+				}
 				$result = self::openai_after_gemini( $result, $system, $user_text, $raw );
 			}
 		}
 		if ( is_wp_error( $result ) || $raw ) {
 			return $result;
 		}
-		return self::parse_package( is_string( $result ) ? $result : wp_json_encode( $result ) );
+		$pkg = self::parse_package( is_string( $result ) ? $result : wp_json_encode( $result ) );
+		if ( is_wp_error( $pkg ) ) {
+			return $pkg;
+		}
+		return self::repair_package_fields( $pkg, $user_text, $system, $provider );
+	}
+
+	/**
+	 * Which package keys are empty/invalid after parse.
+	 *
+	 * @param array $pkg
+	 * @return string[]
+	 */
+	private static function missing_package_fields( array $pkg ) {
+		$missing = array();
+		if ( empty( $pkg['titles'] ) || '' === trim( (string) ( $pkg['title'] ?? '' ) ) ) {
+			$missing[] = 'titles';
+		}
+		if ( '' === trim( (string) ( $pkg['body'] ?? '' ) ) ) {
+			$missing[] = 'body';
+		}
+		if ( empty( $pkg['tags'] ) ) {
+			$missing[] = 'tags';
+		}
+		if ( empty( $pkg['hashtags'] ) ) {
+			$missing[] = 'hashtags';
+		}
+		// chapters may legitimately be empty when no timestamps exist.
+		return $missing;
+	}
+
+	/**
+	 * One follow-up call for missing fields only (not a full regenerate).
+	 *
+	 * @param array  $pkg
+	 * @param string $user_text
+	 * @param string $system
+	 * @param string $provider
+	 * @return array|WP_Error
+	 */
+	private static function repair_package_fields( array $pkg, $user_text, $system, $provider ) {
+		$missing = self::missing_package_fields( $pkg );
+		if ( ! $missing ) {
+			return $pkg;
+		}
+		// Repair one field at a time to keep the follow-up tiny.
+		$field = $missing[0];
+		$ask   = "The previous JSON was missing or invalid for: {$field}.\n"
+			. "Return ONLY a JSON object with that key filled correctly (same rules as the output contract). "
+			. "Do not regenerate other fields.\n\n"
+			. "CONTEXT:\n" . mb_substr( (string) $user_text, 0, 12000 );
+
+		$partial_schema = array(
+			'type'       => 'OBJECT',
+			'properties' => array(),
+			'required'   => array( $field ),
+		);
+		if ( 'titles' === $field ) {
+			$partial_schema['properties']['titles']          = self::PACKAGE_SCHEMA['properties']['titles'];
+			$partial_schema['properties']['suggested_title'] = self::PACKAGE_SCHEMA['properties']['suggested_title'];
+			$partial_schema['required']                      = array( 'titles', 'suggested_title' );
+		} else {
+			$partial_schema['properties'][ $field ] = self::PACKAGE_SCHEMA['properties'][ $field ];
+		}
+
+		if ( 'openai' === self::text_provider( $provider ) ) {
+			$fix = self::openai_chat( TW_Settings::get( 'openai_model' ), $system, $ask, true );
+		} else {
+			$fix = self::request(
+				TW_Settings::get( 'model' ),
+				$system,
+				array( array( 'text' => $ask ) ),
+				array(
+					'responseMimeType' => 'application/json',
+					'responseSchema'   => $partial_schema,
+					'temperature'      => 0.6,
+					'maxOutputTokens'  => 4096,
+				),
+				true,
+				false
+			);
+		}
+		if ( is_wp_error( $fix ) || ! is_array( $fix ) ) {
+			return $pkg; // Keep what we have rather than failing the whole generate.
+		}
+		$merged = self::parse_package( wp_json_encode( array_merge( $pkg, $fix ) ) );
+		return is_wp_error( $merged ) ? $pkg : $merged;
 	}
 
 	/** True when Gemini is overloaded or asking the caller to retry shortly. */
@@ -1677,6 +1917,9 @@ TXT;
 	 * @return mixed|WP_Error
 	 */
 	private static function openai_after_gemini( WP_Error $gemini_error, $system, $user_text, $raw, array $images = array() ) {
+		if ( 'tw_ai_rate' === $gemini_error->get_error_code() ) {
+			return $gemini_error;
+		}
 		if ( ! self::demand_message( $gemini_error->get_error_message() ) ) {
 			return $gemini_error;
 		}
@@ -1721,8 +1964,7 @@ TXT;
 
 		$image     = ( 'image' === $mode );
 		$timeout   = $image ? 150 : 90;
-		// Text used to try once then fail over to other lite models that were also busy.
-		// Retry the chosen model before switching; Google 503 spikes are usually brief.
+		// Images: up to 3 tries. Text: one attempt + at most one 429 backoff retry on the same model.
 		$max_tries = $image ? 3 : 2;
 
 		$body = array(
@@ -1742,8 +1984,12 @@ TXT;
 		$payload = wp_json_encode( $body );
 		$data    = null;
 		$code    = 0;
+		$retried_429 = false;
 
 		for ( $try = 1; $try <= $max_tries; $try++ ) {
+			if ( class_exists( 'TW_Usage' ) ) {
+				TW_Usage::record_gemini();
+			}
 			$response = wp_remote_post(
 				$url,
 				array(
@@ -1759,45 +2005,54 @@ TXT;
 			if ( is_wp_error( $response ) ) {
 				$err = $response->get_error_message();
 				if ( false !== stripos( $err, 'timed out' ) || false !== stripos( $err, 'cURL error 28' ) ) {
-					return self::failover(
-						$model,
-						$system,
-						$parts,
-						$gen_config,
-						$mode,
-						$allow_fallback,
-						new WP_Error( 'tw_ai', 'Gemini did not answer (the request timed out). Nothing was changed. Pick ChatGPT next to Generate and try that.' )
-					);
+					return new WP_Error( 'tw_ai', 'Gemini did not answer (the request timed out). Nothing was changed. Pick ChatGPT next to Generate and try that, or wait and retry.' );
 				}
-				return self::failover(
-					$model,
-					$system,
-					$parts,
-					$gen_config,
-					$mode,
-					$allow_fallback,
-					new WP_Error( 'tw_ai', 'Could not reach Gemini: ' . $err )
-				);
+				return new WP_Error( 'tw_ai', 'Could not reach Gemini: ' . $err );
 			}
 
 			$code = (int) wp_remote_retrieve_response_code( $response );
-			$data = json_decode( wp_remote_retrieve_body( $response ), true );
+			$raw_body = wp_remote_retrieve_body( $response );
+			$data = json_decode( $raw_body, true );
 
 			if ( $code < 400 ) {
 				break;
 			}
 
-			$raw   = $data['error']['message'] ?? ( 'HTTP ' . $code );
-			$busy  = in_array( $code, array( 429, 500, 503 ), true ) || self::demand_message( $raw );
-			if ( $busy && $try < $max_tries ) {
+			$raw = is_array( $data ) ? (string) ( $data['error']['message'] ?? ( 'HTTP ' . $code ) ) : ( 'HTTP ' . $code );
+
+			// 429: honor retryDelay once, then fail clearly. No model failover loops.
+			if ( 429 === $code ) {
+				$delay = self::retry_delay_seconds( $data, $raw );
+				$limit = self::rate_limit_kind( $raw );
+				if ( ! $image && ! $retried_429 && $allow_fallback ) {
+					$retried_429 = true;
+					if ( $delay > 0 ) {
+						sleep( min( 60, $delay ) );
+					} else {
+						sleep( 5 );
+					}
+					continue;
+				}
+				$when = $delay > 0 ? ( 'Try again in about ' . $delay . ' seconds.' ) : 'Try again in a minute (or tomorrow if the daily free-tier limit was hit).';
+				$msg  = 'Gemini rate limit hit'
+					. ( $limit ? ' (' . $limit . ')' : '' )
+					. '. Nothing was changed. ' . $when
+					. ' Prefer Gemini 3.5 Flash Lite in Settings, or switch to ChatGPT. '
+					. wp_strip_all_tags( $raw );
+				if ( class_exists( 'TW_Usage' ) ) {
+					TW_Usage::maybe_mail_gemini_429( $msg );
+				}
+				return new WP_Error( 'tw_ai_rate', $msg );
+			}
+
+			$busy = in_array( $code, array( 500, 503 ), true ) || self::demand_message( $raw );
+			if ( $image && $busy && $try < $max_tries ) {
 				sleep( 2 * $try );
 				continue;
 			}
 
-			if ( $busy && ( self::demand_message( $raw ) || in_array( $code, array( 500, 503 ), true ) ) ) {
+			if ( $busy ) {
 				$msg = 'This model is busy right now. Spikes in demand are usually temporary. Nothing was changed. Wait a minute and try again.';
-			} elseif ( 429 === $code ) {
-				$msg = 'Gemini rate limit hit (free tier). Nothing was changed. Wait a minute and try again. ' . $raw;
 			} elseif ( 404 === $code ) {
 				$msg = 'Gemini model "' . $model . '" not found. Check the model name in Settings. ' . $raw;
 			} elseif ( 400 === $code || 403 === $code ) {
@@ -1805,15 +2060,7 @@ TXT;
 			} else {
 				$msg = $raw;
 			}
-			return self::failover(
-				$model,
-				$system,
-				$parts,
-				$gen_config,
-				$mode,
-				$allow_fallback && ! in_array( $code, array( 400, 403 ), true ),
-				new WP_Error( 'tw_ai', wp_strip_all_tags( $msg ) )
-			);
+			return new WP_Error( 'tw_ai', wp_strip_all_tags( $msg ) );
 		}
 
 		if ( ! empty( $data['usageMetadata'] ) && is_array( $data['usageMetadata'] ) ) {
@@ -1879,37 +2126,57 @@ TXT;
 	}
 
 	/**
-	 * One retry on a model that is answering, when the chosen text model is busy or silent.
+	 * Parse retryDelay from a Gemini error body ("17s", "1.5s", RetryInfo, etc.).
 	 *
-	 * @param string      $model
-	 * @param string|null $system
-	 * @param array       $parts
-	 * @param array       $gen_config
-	 * @param bool|string $mode
-	 * @param bool        $allow
-	 * @param WP_Error    $error
-	 * @return mixed|WP_Error
+	 * @param array|null $data
+	 * @param string     $raw_message
+	 * @return int Seconds to wait (0 if unknown).
 	 */
-	private static function failover( $model, $system, array $parts, array $gen_config, $mode, $allow, WP_Error $error ) {
-		if ( ! $allow || 'image' === $mode ) {
-			return $error;
-		}
-		$tried = array( $model . ': ' . $error->get_error_message() );
-		foreach ( self::TEXT_FALLBACKS as $next_model ) {
-			if ( $next_model === $model ) {
-				continue;
+	private static function retry_delay_seconds( $data, $raw_message = '' ) {
+		$candidates = array();
+		if ( is_array( $data ) ) {
+			foreach ( (array) ( $data['error']['details'] ?? array() ) as $detail ) {
+				if ( ! is_array( $detail ) ) {
+					continue;
+				}
+				if ( ! empty( $detail['retryDelay'] ) ) {
+					$candidates[] = (string) $detail['retryDelay'];
+				}
 			}
-			sleep( 2 );
-			$next = self::request( $next_model, $system, $parts, $gen_config, $mode, false );
-			if ( ! is_wp_error( $next ) ) {
-				return $next;
+			if ( ! empty( $data['error']['message'] ) ) {
+				$candidates[] = (string) $data['error']['message'];
 			}
-			$tried[] = $next_model . ': ' . $next->get_error_message();
 		}
-		return new WP_Error(
-			'tw_ai',
-			'Gemini did not finish. ' . implode( ' ', $tried )
-		);
+		$candidates[] = (string) $raw_message;
+		foreach ( $candidates as $text ) {
+			if ( preg_match( '/retryDelay["\s:]*([0-9]+(?:\.[0-9]+)?)s/i', $text, $m ) ) {
+				return max( 1, (int) ceil( (float) $m[1] ) );
+			}
+			if ( preg_match( '/retry(?:\s+in)?\s+([0-9]+(?:\.[0-9]+)?)\s*s/i', $text, $m ) ) {
+				return max( 1, (int) ceil( (float) $m[1] ) );
+			}
+		}
+		return 0;
+	}
+
+	/**
+	 * Best-effort label for which Gemini free-tier limit was hit.
+	 *
+	 * @param string $raw
+	 * @return string per-minute|per-day|''
+	 */
+	private static function rate_limit_kind( $raw ) {
+		$raw = strtolower( (string) $raw );
+		if ( false !== strpos( $raw, 'per day' ) || false !== strpos( $raw, 'perday' ) || false !== strpos( $raw, 'daily' ) || false !== strpos( $raw, 'rpd' ) ) {
+			return 'per-day free-tier limit';
+		}
+		if ( false !== strpos( $raw, 'per minute' ) || false !== strpos( $raw, 'perminute' ) || false !== strpos( $raw, 'rpm' ) || false !== strpos( $raw, 'rate limit' ) ) {
+			return 'per-minute free-tier limit';
+		}
+		if ( false !== strpos( $raw, 'quota' ) || false !== strpos( $raw, 'resource_exhausted' ) || false !== strpos( $raw, 'resource exhausted' ) ) {
+			return 'quota / resource exhausted';
+		}
+		return '';
 	}
 
 	/**

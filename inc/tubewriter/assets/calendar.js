@@ -49,12 +49,18 @@ function accountToday(){
  var parts=new Intl.DateTimeFormat('en-US',{timeZone:state.tz,year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()),values={};
  parts.forEach(function(p){values[p.type]=p.value;});return values.year+'-'+values.month+'-'+values.day;
 }
+function scrollToBoard(markToday){
+ var board=app.querySelector('.uwp-board'),strip=app.querySelector('.uwp-day-detail'),toolbar=app.querySelector('.uwp-toolbar');
+ if(!board)return;
+ board.style.scrollMarginTop=((strip?strip.offsetHeight:0)+20)+'px';
+ if(markToday)board.classList.add('uwp-returned-today');
+ (toolbar||board).scrollIntoView({block:'start',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});
+}
 function goToday(){
  state.today=accountToday();state.now=Math.floor(Date.now()/1000);cursor=state.today;selected=state.today;
  view='upcoming';
  render();
- var board=app.querySelector('.uwp-board'),strip=app.querySelector('.uwp-day-detail');
- if(board){board.style.scrollMarginTop=((strip?strip.offsetHeight:0)+20)+'px';board.classList.add('uwp-returned-today');board.scrollIntoView({block:'start',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});}
+ scrollToBoard(true);
  var button=app.querySelector('[data-action="today"]');if(button)button.focus({preventScroll:true});
 }
 function parse(date){return new Date(date+'T12:00:00');}
@@ -199,7 +205,8 @@ function render(){
   }
   html+='</div>';
  }
- html+='<div class="uwp-board-footer"><div><span class="uwp-key scheduled"></span> Scheduled <span class="uwp-key planned"></span> Planned <span class="uwp-key published"></span> Published</div><button data-action="reload">Reload local calendar</button></div></section>';
+ var unitLabel=view==='upcoming'?'week':view;
+ html+='<div class="uwp-board-footer"><div class="uwp-board-footer-nav" role="navigation" aria-label="Calendar navigation at bottom of board"><button data-action="prev" aria-label="Previous '+esc(unitLabel)+'" '+(view==='list'?'disabled':'')+'>← Previous</button><button data-action="today">Today</button><button data-action="next" aria-label="Next '+esc(unitLabel)+'" '+(view==='list'?'disabled':'')+'>Next →</button><button data-action="top">Back to top</button></div><div class="uwp-board-footer-meta"><div><span class="uwp-key scheduled"></span> Scheduled <span class="uwp-key planned"></span> Planned <span class="uwp-key published"></span> Published</div><button data-action="reload">Reload local calendar</button></div></div></section>';
  html+=bestPanel()+'</div>';
  html+='<aside id="uwp-draft-tray" class="uwp-tray uwp-panel" '+(trayOpen?'':'hidden')+'><div class="uwp-tray-head"><span class="uwp-eyebrow">NEXT UP</span><h2>Ready to schedule</h2><p>Your private uploads, ready for a place in the calendar.</p><label class="uwp-search"><span class="screen-reader-text">Search drafts</span><input id="uwp-search" type="search" placeholder="Search your drafts" value="'+esc(search)+'"></label></div><div id="uwp-drafts">'+draftCards()+'</div><p class="uwp-subtle">Drag to a date or choose Move. Nothing changes on YouTube until you review and confirm.</p></aside></div>';
  app.innerHTML=html;
@@ -272,7 +279,8 @@ root.addEventListener('click',async function(event){
   if(action==='tray'){trayOpen=!trayOpen;render();return;}
   if(action==='rhythm'){rhythmDialog();return;}
   if(action==='today'){goToday();return;}
-  if(action==='prev'||action==='next'){var direction=action==='prev'?-1:1;if(view==='week'||view==='upcoming')cursor=add(cursor,direction*7);else{var d=parse(cursor.slice(0,7)+'-01');d.setMonth(d.getMonth()+direction);cursor=iso(d);}render();return;}
+  if(action==='top'){scrollToBoard(false);var toolbar=app.querySelector('.uwp-toolbar [data-action="today"]')||app.querySelector('.uwp-toolbar button');if(toolbar)toolbar.focus({preventScroll:true});return;}
+  if(action==='prev'||action==='next'){var direction=action==='prev'?-1:1;if(view==='week'||view==='upcoming')cursor=add(cursor,direction*7);else{var d=parse(cursor.slice(0,7)+'-01');d.setMonth(d.getMonth()+direction);cursor=iso(d);}render();scrollToBoard(false);return;}
   if(action==='reload'){b.disabled=true;await load();notice('Calendar refreshed from your local library.');return;}
   if(action==='sync'){
    if(!window.confirm('Run a full sync from YouTube? This uses about 2 units per 50 uploads plus draft and schedule checks.'))return;

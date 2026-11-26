@@ -10,6 +10,15 @@ class TW_YouTube {
 
 	const API = 'https://www.googleapis.com/youtube/v3/';
 
+	/** parts for videos.list / update reads. */
+	const VIDEO_PARTS = 'snippet,status,statistics,contentDetails';
+
+	/** fields filter — keeps responses small without dropping what the app needs. */
+	const VIDEO_FIELDS = 'items(id,etag,snippet(title,description,tags,categoryId,thumbnails,channelId,defaultLanguage,defaultAudioLanguage,publishedAt,liveBroadcastContent),status(privacyStatus,publishAt,embeddable,license,publicStatsViewable,selfDeclaredMadeForKids,containsSyntheticMedia),statistics,contentDetails(duration)),etag';
+
+	/** How long a videos.list detail stays in transient cache. */
+	const VIDEO_CACHE_TTL = 1800; // 30 minutes
+
 	/** Uploads playlist id for the connected channel (channels.list, 1 unit, cached). */
 	public static function channel() {
 		$cached = TW_Store::get( 'channel', array() );
@@ -45,27 +54,120 @@ class TW_YouTube {
 		}
 		$out = array();
 		foreach ( array_chunk( $ids, 50 ) as $chunk ) {
-			$data = self::request( 'GET', 'videos', array( 'part' => 'snippet,status,statistics,contentDetails', 'id' => implode( ',', $chunk ), 'maxResults' => 50 ) );
+			$data = self::request(
+				'GET',
+				'videos',
+				array(
+					'part'       => self::VIDEO_PARTS,
+					'id'         => implode( ',', $chunk ),
+					'maxResults' => 50,
+					'fields'     => self::VIDEO_FIELDS,
+				)
+			);
 			if ( is_wp_error( $data ) ) {
 				return $data;
 			}
 			foreach ( $data['items'] ?? array() as $video ) {
+				self::remember_video( $video );
 				$out[] = $video;
 			}
 		}
 		return $out;
 	}
 
-	/** videos.list, 1 unit. */
-	public static function get_video( $video_id ) {
-		$data = self::request( 'GET', 'videos', array( 'part' => 'snippet,status,statistics,contentDetails', 'id' => $video_id ) );
+	/**
+	 * Transient cache key for one video detail (scoped to the active account).
+	 *
+	 * @param string $video_id
+	 * @return string
+	 */
+	private static function video_cache_key( $video_id ) {
+		$uid = class_exists( 'TW_Context' ) ? (int) TW_Context::user_id() : 0;
+		$id  = preg_replace( '/[^A-Za-z0-9_-]/', '', (string) $video_id );
+		return 'tw_ytv_' . $uid . '_' . $id;
+	}
+
+	/**
+	 * Store a videos.list / videos.update item so the next open costs 0 units.
+	 *
+	 * @param array $video
+	 */
+	public static function remember_video( array $video ) {
+		$id = (string) ( $video['id'] ?? '' );
+		if ( '' === $id ) {
+			return;
+		}
+		set_transient(
+			self::video_cache_key( $id ),
+			array(
+				'video' => $video,
+				'etag'  => (string) ( $video['etag'] ?? '' ),
+				'at'    => time(),
+			),
+			self::VIDEO_CACHE_TTL
+		);
+	}
+
+	/** Drop cached detail for one video (after a forced refresh miss, etc.). */
+	public static function forget_video( $video_id ) {
+		delete_transient( self::video_cache_key( $video_id ) );
+	}
+
+	/**
+	 * videos.list, 1 unit when not cached.
+	 *
+	 * @param string $video_id
+	 * @param bool   $force    Bypass transient cache (Refresh from YouTube).
+	 * @return array|WP_Error
+	 */
+	public static function get_video( $video_id, $force = false ) {
+		$video_id = preg_replace( '/[^A-Za-z0-9_-]/', '', (string) $video_id );
+		if ( ! $video_id ) {
+			return new WP_Error( 'tw_not_found', 'Video not found on your channel.' );
+		}
+		$cache_key = self::video_cache_key( $video_id );
+		$cached    = get_transient( $cache_key );
+		if ( ! $force && is_array( $cached ) && ! empty( $cached['video'] ) && is_array( $cached['video'] ) ) {
+			return $cached['video'];
+		}
+
+		$headers = array();
+		// On a normal cache-miss revalidate, ask Google if nothing changed. Forced refresh skips ETag.
+		if ( ! $force && is_array( $cached ) ) {
+			$etag = (string) ( $cached['etag'] ?? ( $cached['video']['etag'] ?? '' ) );
+			if ( $etag ) {
+				$headers['If-None-Match'] = $etag;
+			}
+		}
+
+		$data = self::request(
+			'GET',
+			'videos',
+			array(
+				'part'   => self::VIDEO_PARTS,
+				'id'     => $video_id,
+				'fields' => self::VIDEO_FIELDS,
+			),
+			null,
+			true,
+			$headers
+		);
+
+		// 304: unchanged — reuse prior payload (request still costs 1 unit).
+		if ( is_wp_error( $data ) && 'tw_not_modified' === $data->get_error_code() && is_array( $cached ) && ! empty( $cached['video'] ) ) {
+			self::remember_video( $cached['video'] );
+			return $cached['video'];
+		}
 		if ( is_wp_error( $data ) ) {
 			return $data;
 		}
 		if ( empty( $data['items'][0] ) ) {
+			self::forget_video( $video_id );
 			return new WP_Error( 'tw_not_found', 'Video not found on your channel.' );
 		}
-		return $data['items'][0];
+		$video = $data['items'][0];
+		self::remember_video( $video );
+		return $video;
 	}
 
 	/**
@@ -183,7 +285,21 @@ class TW_YouTube {
 			'id'     => $video['id'],
 			'status' => $new_status,
 		);
-		return self::request( 'PUT', 'videos', array( 'part' => 'status' ), $body );
+		$result = self::request( 'PUT', 'videos', array( 'part' => 'status' ), $body );
+		if ( is_wp_error( $result ) ) {
+			return $result;
+		}
+		$merged           = $video;
+		$merged['status'] = array_merge( (array) ( $merged['status'] ?? array() ), $new_status );
+		if ( is_array( $result ) && ! empty( $result['etag'] ) ) {
+			$merged['etag'] = $result['etag'];
+		}
+		// Cleared schedule when flipping privacy without publishAt.
+		if ( empty( $new_status['publishAt'] ) ) {
+			unset( $merged['status']['publishAt'] );
+		}
+		self::remember_video( $merged );
+		return $merged;
 	}
 
 	/**
@@ -256,7 +372,27 @@ class TW_YouTube {
 		}
 
 		$result = self::request( 'PUT', 'videos', array( 'part' => implode( ',', $parts ) ), $body );
-		return $result;
+		if ( is_wp_error( $result ) ) {
+			return $result;
+		}
+		// Prefer update response over a follow-up videos.list; keep prior stats/thumbs.
+		$merged = $video;
+		if ( is_array( $result ) ) {
+			if ( ! empty( $result['snippet'] ) && is_array( $result['snippet'] ) ) {
+				$merged['snippet'] = array_merge( (array) ( $merged['snippet'] ?? array() ), $result['snippet'] );
+			}
+			if ( ! empty( $result['status'] ) && is_array( $result['status'] ) ) {
+				$merged['status'] = array_merge( (array) ( $merged['status'] ?? array() ), $result['status'] );
+			}
+			if ( ! empty( $result['etag'] ) ) {
+				$merged['etag'] = $result['etag'];
+			}
+			if ( ! empty( $result['id'] ) ) {
+				$merged['id'] = $result['id'];
+			}
+		}
+		self::remember_video( $merged );
+		return $merged;
 	}
 
 	/** The channel's playlists (playlists.list, 1 unit per 50). */
@@ -368,11 +504,11 @@ class TW_YouTube {
 		}
 		$videos = array();
 		if ( $ids ) {
-			$data = self::request( 'GET', 'videos', array( 'part' => 'snippet,status,statistics,contentDetails', 'id' => implode( ',', $ids ), 'maxResults' => 50 ) );
-			if ( is_wp_error( $data ) ) {
-				return $data;
+			$fetched = self::videos_by_ids( $ids );
+			if ( is_wp_error( $fetched ) ) {
+				return $fetched;
 			}
-			foreach ( $data['items'] ?? array() as $video ) {
+			foreach ( $fetched as $video ) {
 				$videos[] = self::apply_schedule_hint( $video, $when[ $video['id'] ] ?? '' );
 			}
 		}
@@ -431,13 +567,13 @@ class TW_YouTube {
 				}
 			}
 			if ( $ids ) {
-				$videos = self::request( 'GET', 'videos', array( 'part' => 'snippet,status,statistics,contentDetails', 'id' => implode( ',', $ids ), 'maxResults' => 50 ) );
+				$videos = self::videos_by_ids( $ids );
 				if ( is_wp_error( $videos ) ) {
 					$error    = $videos->get_error_message();
 					$complete = false;
 					break;
 				}
-				foreach ( $videos['items'] ?? array() as $video ) {
+				foreach ( $videos as $video ) {
 					if ( self::is_scheduled( $video ) ) {
 						$scheduled[ $video['id'] ] = $video;
 					} elseif ( self::is_private_unscheduled( $video ) ) {
@@ -610,6 +746,13 @@ class TW_YouTube {
 	}
 
 	private static function track_quota( $method, $path ) {
+		// search.list uses Google's separate 100/day bucket — do not debit the shared 10k.
+		if ( 'GET' === $method && 'search' === $path ) {
+			if ( class_exists( 'TW_Usage' ) ) {
+				TW_Usage::record_search();
+			}
+			return;
+		}
 		if ( 'GET' === $method && 'captions' === $path ) {
 			$cost = 50;
 		} elseif ( 0 === strpos( $path, 'captions/' ) ) {
@@ -638,9 +781,15 @@ class TW_YouTube {
 	}
 
 	/**
+	 * @param string               $method
+	 * @param string               $path
+	 * @param array                $query
+	 * @param mixed                $body
+	 * @param bool                 $json
+	 * @param array<string,string> $extra_headers
 	 * @return array|string|WP_Error Decoded JSON, raw body when $json is false, or an error.
 	 */
-	private static function request( $method, $path, array $query = array(), $body = null, $json = true ) {
+	private static function request( $method, $path, array $query = array(), $body = null, $json = true, array $extra_headers = array() ) {
 		$token = TW_OAuth::access_token();
 		if ( is_wp_error( $token ) ) {
 			return $token;
@@ -649,7 +798,10 @@ class TW_YouTube {
 		$args = array(
 			'method'  => $method,
 			'timeout' => 45,
-			'headers' => array( 'Authorization' => 'Bearer ' . $token ),
+			'headers' => array_merge(
+				array( 'Authorization' => 'Bearer ' . $token ),
+				$extra_headers
+			),
 		);
 		if ( null !== $body ) {
 			$args['headers']['Content-Type'] = 'application/json; charset=utf-8';
@@ -661,8 +813,12 @@ class TW_YouTube {
 		if ( is_wp_error( $response ) ) {
 			return $response;
 		}
-		$code = wp_remote_retrieve_response_code( $response );
+		$code = (int) wp_remote_retrieve_response_code( $response );
 		$raw  = wp_remote_retrieve_body( $response );
+
+		if ( 304 === $code ) {
+			return new WP_Error( 'tw_not_modified', 'Not modified.', array( 'status' => 304 ) );
+		}
 
 		if ( $code >= 400 ) {
 			$data    = json_decode( $raw, true );

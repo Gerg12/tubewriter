@@ -2715,6 +2715,70 @@ body.tw-app.tw-app--videos .tw-shell {
 	margin: 0 0 14px;
 }
 
+.tw-editor-shell .tw-fix-link {
+	appearance: none;
+	background: none;
+	border: 0;
+	padding: 0;
+	margin: 0;
+	font: inherit;
+	font-weight: 600;
+	color: inherit;
+	text-align: left;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	cursor: pointer;
+}
+
+.tw-editor-shell .tw-fix-link:hover,
+.tw-editor-shell .tw-fix-link:focus {
+	color: #4a100f;
+}
+
+.tw-editor-shell .tw-fix-inline {
+	margin: 10px 0 0;
+	padding: 10px 12px;
+	border-radius: 10px;
+	background: rgba(255, 255, 255, 0.55);
+	border: 1px solid rgba(180, 35, 24, 0.16);
+}
+
+.tw-editor-shell .tw-fix-inline label {
+	display: block;
+	margin: 0 0 6px;
+	font-weight: 600;
+}
+
+.tw-editor-shell .tw-fix-inline .tw-inline {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+}
+
+.tw-editor-shell .tw-fix-inline select {
+	min-width: min(100%, 280px);
+	flex: 1 1 220px;
+}
+
+.tw-editor-shell .tw-fix-inline .description {
+	margin: 8px 0 0;
+	color: inherit;
+	opacity: 0.9;
+}
+
+.tw-editor-shell .tw-diff tr.tw-fix-row {
+	cursor: pointer;
+}
+
+.tw-editor-shell .tw-diff tr.tw-fix-row:hover th,
+.tw-editor-shell .tw-diff tr.tw-fix-row:hover td,
+.tw-editor-shell .tw-diff tr.tw-fix-row:focus th,
+.tw-editor-shell .tw-diff tr.tw-fix-row:focus td {
+	outline: none;
+	box-shadow: inset 0 0 0 2px rgba(180, 35, 24, 0.28);
+}
+
 .tw-editor-shell .tw-thumb-lightbox {
 	background: rgba(20, 33, 43, 0.55);
 	backdrop-filter: blur(6px);
