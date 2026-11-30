@@ -318,7 +318,7 @@
 	padding: 4px 10px; color: #1d2327; font-weight: 600; cursor: pointer;
 }
 .tw-cal-views button[aria-pressed="true"] { background: #1d2327; color: #fff; }
-.tw-cal-head #tw-cal-next-open { margin-left: auto; }
+.tw-cal-head #tw-cal-today { margin-left: auto; }
 .tw-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .tw-cal-dow { font-size: 1rem; font-weight: 600; color: #646970; text-align: center; padding: 2px 0; }
 .tw-cal-day {

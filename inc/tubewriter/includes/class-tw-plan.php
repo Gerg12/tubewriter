@@ -397,6 +397,7 @@ class TW_Plan {
 		if ( $ok && 'none' !== $plan['playlist']['mode'] ) {
 			$pl_id    = $plan['playlist']['id'] ?? '';
 			$pl_title = $plan['playlist']['title'];
+			$pl_fresh = false;
 			if ( 'new' === $plan['playlist']['mode'] ) {
 				$created = TW_YouTube::create_playlist( $pl_title, $plan['playlist']['description'], $plan['playlist']['privacy'] );
 				if ( is_wp_error( $created ) ) {
@@ -405,11 +406,13 @@ class TW_Plan {
 					$pl_id     = '';
 				} else {
 					$pl_id     = $created['id'];
+					$pl_fresh  = true;
 					$results[] = array( 'ok' => true, 'text' => 'Created playlist "' . $pl_title . '"' );
 				}
 			}
 			if ( $pl_id ) {
-				$added = TW_YouTube::add_to_playlist( $pl_id, $video_id );
+				// Fresh playlists often 404 on playlistItems for a second; skip membership check + retry.
+				$added = TW_YouTube::add_to_playlist( $pl_id, $video_id, $pl_fresh );
 				if ( is_wp_error( $added ) ) {
 					$results[] = array( 'ok' => false, 'text' => 'Not added to playlist: ' . $added->get_error_message() );
 					$ok        = false;

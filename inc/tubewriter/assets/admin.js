@@ -3488,6 +3488,30 @@ window.TWAjax = window.TWAjax || {
 			renderCalendar();
 		});
 	}
+	function jumpToScheduleDate(key) {
+		if (!key) {
+			return;
+		}
+		pickScheduleDate(key);
+		var cell = $('tw-cal-grid').querySelector('.tw-cal-day[data-date="' + key + '"]');
+		if (cell) {
+			cell.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+		}
+	}
+	$('tw-cal-today').addEventListener('click', function () {
+		if (!canSchedule) {
+			say('This video is public, so it cannot be scheduled. Set visibility to Private or Unlisted first.', 'error');
+			return;
+		}
+		function jump() {
+			jumpToScheduleDate(boot.today);
+		}
+		if (!S.events) {
+			loadCalendar(false).then(jump);
+		} else {
+			jump();
+		}
+	});
 	$('tw-cal-next-open').addEventListener('click', function () {
 		if (!canSchedule) {
 			say('This video is public, so it cannot be scheduled. Set visibility to Private or Unlisted first.', 'error');
@@ -3499,11 +3523,7 @@ window.TWAjax = window.TWAjax || {
 				say('No open day found in the next two years.', 'error');
 				return;
 			}
-			pickScheduleDate(next);
-			var cell = $('tw-cal-grid').querySelector('.tw-cal-day[data-date="' + next + '"]');
-			if (cell) {
-				cell.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
-			}
+			jumpToScheduleDate(next);
 		}
 		if (!S.events) {
 			loadCalendar(false).then(jump);

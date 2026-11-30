@@ -35,7 +35,7 @@ Videos and Schedule share global `--uw-workspace-*` palette tokens and the exist
 
 Calendar cards now separate thumbnails from padded 16px titles, status labels, and times. Full titles remain available in the selected-day panel. At narrow widths the month shows dates and counts, with readable full cards above it. Desktop and 320px browser checks used cached channel metadata without making YouTube writes. Both pages passed the targeted computed text-size and solid-background contrast checks; calendar keyboard selection and month navigation were checked.
 
-The editor's Go live step now uses the shared `uw-calendar` component. Publishing choices sit above the full-width calendar; upload cards include cached thumbnails, explicit status, times, and padded 16px titles. A labelled, focusable horizontal scroll region preserves readable seven-day cards on narrow screens. Isolated browser verification used the production step markup and scheduling JavaScript with cached events; date selection, default time, month navigation, and Next available were checked without saving a draft or publishing.
+The editor's Go live step now uses the shared `uw-calendar` component. Publishing choices sit above the full-width calendar; upload cards include cached thumbnails, explicit status, times, and padded 16px titles. A labelled, focusable horizontal scroll region preserves readable seven-day cards on narrow screens. Isolated browser verification used the production step markup and scheduling JavaScript with cached events; date selection, default time, month navigation, and Next open day were checked without saving a draft or publishing.
 
 ## Homepage image carousel
 

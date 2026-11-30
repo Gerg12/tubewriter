@@ -453,22 +453,73 @@ class TW_YouTube {
 		return ! empty( $data['items'] );
 	}
 
-	/** playlistItems.insert, 50 units. Skips silently if it's already there. */
-	public static function add_to_playlist( $playlist_id, $video_id ) {
-		$already = self::in_playlist( $playlist_id, $video_id );
-		if ( is_wp_error( $already ) ) {
-			return $already;
+	/**
+	 * True when YouTube says the playlist id is not visible yet / missing.
+	 * Common right after playlists.insert — the id is returned before playlistItems can use it.
+	 *
+	 * @param WP_Error $err
+	 */
+	private static function is_playlist_not_found( $err ) {
+		if ( ! is_wp_error( $err ) ) {
+			return false;
 		}
-		if ( $already ) {
-			return 'already';
+		$data   = $err->get_error_data();
+		$reason = is_array( $data ) ? (string) ( $data['reason'] ?? '' ) : '';
+		if ( 'playlistNotFound' === $reason ) {
+			return true;
 		}
-		$data = self::request(
-			'POST',
-			'playlistItems',
-			array( 'part' => 'snippet' ),
-			array( 'snippet' => array( 'playlistId' => $playlist_id, 'resourceId' => array( 'kind' => 'youtube#video', 'videoId' => $video_id ) ) )
-		);
-		return is_wp_error( $data ) ? $data : 'added';
+		return false !== stripos( $err->get_error_message(), 'playlistId' )
+			&& false !== stripos( $err->get_error_message(), 'cannot be found' );
+	}
+
+	/**
+	 * playlistItems.insert, 50 units (per attempt). Skips silently if it's already there.
+	 *
+	 * @param string $playlist_id
+	 * @param string $video_id
+	 * @param bool   $fresh       True when the playlist was just created — skip membership check
+	 *                            and retry briefly if YouTube has not propagated the playlist yet.
+	 * @return string|WP_Error 'added'|'already'|WP_Error
+	 */
+	public static function add_to_playlist( $playlist_id, $video_id, $fresh = false ) {
+		if ( ! $fresh ) {
+			$already = self::in_playlist( $playlist_id, $video_id );
+			if ( is_wp_error( $already ) ) {
+				// Membership probe can 404 on a brand-new playlist; still try the insert.
+				if ( ! self::is_playlist_not_found( $already ) ) {
+					return $already;
+				}
+			} elseif ( $already ) {
+				return 'already';
+			}
+		}
+
+		$attempts = $fresh ? 4 : 1;
+		$delay    = 1; // seconds between retries (doubles each time)
+		$last     = null;
+		for ( $i = 0; $i < $attempts; $i++ ) {
+			if ( $i > 0 ) {
+				sleep( $delay );
+				$delay = min( 4, $delay * 2 );
+			} elseif ( $fresh ) {
+				// Give playlists.insert a moment to become usable for playlistItems.
+				sleep( 2 );
+			}
+			$data = self::request(
+				'POST',
+				'playlistItems',
+				array( 'part' => 'snippet' ),
+				array( 'snippet' => array( 'playlistId' => $playlist_id, 'resourceId' => array( 'kind' => 'youtube#video', 'videoId' => $video_id ) ) )
+			);
+			if ( ! is_wp_error( $data ) ) {
+				return 'added';
+			}
+			$last = $data;
+			if ( ! self::is_playlist_not_found( $data ) ) {
+				return $data;
+			}
+		}
+		return $last;
 	}
 
 	/**

@@ -1126,7 +1126,8 @@ class TW_Admin {
 								<button type="button" data-view="month" aria-pressed="false">Month</button>
 								<button type="button" data-view="week" aria-pressed="false">Week</button>
 							</div>
-							<button type="button" class="button-link" id="tw-cal-next-open">Next available</button>
+							<button type="button" class="button-link" id="tw-cal-today">Today</button>
+							<button type="button" class="button-link" id="tw-cal-next-open">Next open day</button>
 							<button type="button" class="button-link" id="tw-cal-refresh">Refresh from YouTube</button>
 						</div>
 						<p class="tw-editor-calendar-hint">Select a future date to schedule this video. On small screens, scroll across to see the full week.</p>
