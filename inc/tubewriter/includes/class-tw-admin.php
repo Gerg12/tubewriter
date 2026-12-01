@@ -61,6 +61,8 @@ class TW_Admin {
 					This screen is for site app keys and access gates only.
 					Phase 1 quota, beta, and waitlist numbers live under
 					<a href="<?php echo esc_url( admin_url( 'admin.php?page=tubewriter-launch' ) ); ?>">Launch Benchmarks</a>.
+					Comped admin and whitelist spend is under
+					<a href="<?php echo esc_url( admin_url( 'admin.php?page=tubewriter-unlimited-usage' ) ); ?>">Unlimited usage</a>.
 				</p>
 			</div>
 
@@ -840,16 +842,22 @@ class TW_Admin {
 
 				<div class="tw-thumb-style" id="tw-thumb-style">
 					<p class="tw-thumb-zone-title">Headline style</p>
-					<p class="description">Edit the title and subtitle here — the preview follows these fields. Leave Proven (auto) alone for a rotating high-contrast look, or lock a combo.</p>
+					<p class="description">Edit the title, subtitle, and their colors here — the preview follows these fields. After Write, tweak the swatches if needed. Leave Proven (auto) alone for a rotating high-contrast look, or lock a combo.</p>
 					<div class="tw-thumb-copy-fields">
 						<div class="tw-two">
 							<div>
 								<label for="tw-thumb-line1">Title (Line 1)</label>
-								<input type="text" id="tw-thumb-line1" class="large-text" maxlength="60" placeholder="e.g. BRUTAL CHAOS BRAWL" autocomplete="off">
+								<div class="tw-thumb-line-with-color">
+									<input type="text" id="tw-thumb-line1" class="large-text" maxlength="60" placeholder="e.g. BRUTAL CHAOS BRAWL" autocomplete="off">
+									<input type="color" id="tw-thumb-style-line1" value="#ffffff" data-empty="1" title="Title color" aria-label="Title Line 1 fill color">
+								</div>
 							</div>
 							<div>
 								<label for="tw-thumb-line2">Subtitle (Line 2)</label>
-								<input type="text" id="tw-thumb-line2" class="large-text" maxlength="60" placeholder="e.g. HARDCORE MODE CLEARED" autocomplete="off">
+								<div class="tw-thumb-line-with-color">
+									<input type="text" id="tw-thumb-line2" class="large-text" maxlength="60" placeholder="e.g. HARDCORE MODE CLEARED" autocomplete="off">
+									<input type="color" id="tw-thumb-style-line2" value="#ffe600" data-empty="1" title="Subtitle color" aria-label="Subtitle Line 2 fill color">
+								</div>
 							</div>
 						</div>
 						<label for="tw-thumb-game">Game</label>
@@ -885,21 +893,13 @@ class TW_Admin {
 						</div>
 					</div>
 					<details class="tw-thumb-style-custom" id="tw-thumb-style-custom">
-						<summary>Customize colors</summary>
+						<summary>Outer stroke</summary>
 						<div class="tw-thumb-style-colors">
-							<label class="tw-thumb-style-color">
-								<span>Title (Line 1)</span>
-								<input type="color" id="tw-thumb-style-line1" value="#ffffff" data-empty="1" aria-label="Title Line 1 fill color">
-							</label>
-							<label class="tw-thumb-style-color">
-								<span>Subtitle (Line 2)</span>
-								<input type="color" id="tw-thumb-style-line2" value="#ffe600" data-empty="1" aria-label="Subtitle Line 2 fill color">
-							</label>
 							<label class="tw-thumb-style-color">
 								<span>Outer stroke</span>
 								<input type="color" id="tw-thumb-style-stroke" value="#ff4500" data-empty="1" aria-label="Outer stroke color">
 							</label>
-							<button type="button" class="button-link" id="tw-thumb-style-clear-colors">Clear color overrides</button>
+							<button type="button" class="button-link" id="tw-thumb-style-clear-colors">Reset colors to combo</button>
 						</div>
 					</details>
 					<p id="tw-thumb-style-resolved" class="description tw-thumb-style-resolved" hidden></p>
@@ -2005,22 +2005,22 @@ class TW_Admin {
 		}
 		TW_Rate_Limit::hit( 'thumb_upload', $video_id, $rl_opts );
 
-		$sizes = $result['items'][0] ?? array();
-		// Editor preview can use high. List cards cache the smaller medium/default.
-		$thumb_url = $sizes['high']['url']
+		$sizes     = $result['items'][0] ?? array();
+		$local_url = (string) ( $resolved['url'] ?: ( $state['thumb_url'] ?? '' ) );
+		// YouTube "high" (hqdefault) is 480x360 with letterbox bars on 16:9 cards.
+		// Keep the editor on the local file; only store a true 16:9 CDN size if needed.
+		$yt_url = $sizes['maxres']['url']
 			?? $sizes['medium']['url']
-			?? $sizes['default']['url']
-			?? (string) ( $resolved['url'] ?: ( $state['thumb_url'] ?? '' ) );
-		$list_url  = $sizes['medium']['url']
-			?? $sizes['default']['url']
-			?? $sizes['high']['url']
-			?? $thumb_url;
+			?? $local_url;
+		$list_url = $sizes['medium']['url']
+			?? $sizes['maxres']['url']
+			?? $local_url;
 
 		$this->save_state(
 			$video_id,
 			array(
 				'thumb_uploaded' => time(),
-				'thumb_yt_url'   => $thumb_url,
+				'thumb_yt_url'   => $yt_url,
 			)
 		);
 
@@ -2034,7 +2034,7 @@ class TW_Admin {
 				array(
 					'ok'       => true,
 					'message'  => 'Thumbnail uploaded to YouTube.',
-					'url'      => $thumb_url,
+					'url'      => $local_url ?: $yt_url,
 					'list_url' => TW_Index::local_thumb_url( $video_id ) ?: $list_url,
 					'uploaded' => time(),
 				),

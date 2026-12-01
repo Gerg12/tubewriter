@@ -731,10 +731,10 @@ class TW_Index {
 		return array( 'items' => $items, 'total' => $total, 'per_page' => $per );
 	}
 
-	/** Best thumbnail URL from a YouTube snippet. */
+	/** Best thumbnail URL from a YouTube snippet. Prefer true 16:9; skip letterboxed hqdefault when possible. */
 	public static function remote_thumb_from_snippet( array $sn ) {
 		$thumbs = $sn['thumbnails'] ?? array();
-		foreach ( array( 'medium', 'high', 'default', 'standard', 'maxres' ) as $key ) {
+		foreach ( array( 'maxres', 'medium', 'standard', 'high', 'default' ) as $key ) {
 			if ( ! empty( $thumbs[ $key ]['url'] ) ) {
 				return (string) $thumbs[ $key ]['url'];
 			}

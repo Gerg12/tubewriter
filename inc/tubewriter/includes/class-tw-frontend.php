@@ -372,11 +372,11 @@ class TW_Frontend {
 				<span class="tw-setup-title"><?php echo $ready ? 'Keys &amp; voice' : 'Set up your workspace'; ?></span>
 				<span class="tw-setup-meta">
 					<?php if ( $ready ) : ?>
-						<?php echo $channel_label ? esc_html( $channel_label ) . ' · ' : ''; ?>Connected. Open to change voice, keys, or reconnect.
+						Open to change voice or keys.
 					<?php elseif ( ! $voice_ok ) : ?>
 						Channel identity required before Generate will run.
 					<?php else : ?>
-						Save an AI key and connect YouTube to start.
+						Save an AI key, then connect YouTube below.
 					<?php endif; ?>
 				</span>
 			</summary>
@@ -568,40 +568,42 @@ class TW_Frontend {
 					<?php endif; ?>
 				</form>
 				<?php endif; ?>
-
-				<div class="tw-card-ui">
-					<h2>YouTube</h2>
-					<?php if ( ! $site_ok ) : ?>
-						<p class="tw-warn">This site still needs a Google OAuth client in the WordPress admin UploadWriter settings. Ask the site owner to finish that once.</p>
-					<?php elseif ( $connected ) : ?>
-						<p class="tw-ok-line"><span class="tw-ok-check" aria-hidden="true"></span> Connected<?php echo $channel_label ? ': <strong>' . esc_html( $channel_label ) . '</strong>' : ''; ?></p>
-						<?php if ( TW_OAuth::needs_reconnect() ) : ?>
-							<p class="tw-warn">Please reconnect YouTube. <?php echo esc_html( TW_BRAND ); ?> needs you to approve access again (one time after the Google OAuth client update).</p>
-						<?php endif; ?>
-						<div class="tw-cta-row">
-							<a class="tw-btn" href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=tw_front_connect' ), 'tw_front_connect' ) ); ?>">Reconnect</a>
-							<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="tw-inline" onsubmit="return confirm('Disconnect YouTube from this account?');">
-								<?php wp_nonce_field( 'tw_front_disconnect' ); ?>
-								<input type="hidden" name="action" value="tw_front_disconnect">
-								<button type="submit" class="tw-btn tw-btn--danger">Disconnect</button>
-							</form>
-						</div>
-						<p class="tw-connect-legal">By connecting, you agree to the <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube Terms of Service</a> and <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google Privacy Policy</a>.</p>
-					<?php else : ?>
-						<?php if ( TW_OAuth::needs_reconnect() ) : ?>
-							<p class="tw-warn">Please reconnect YouTube. Your previous connection is no longer valid.</p>
-						<?php else : ?>
-							<p class="tw-muted">Connect the Google account that owns your channel. <?php echo esc_html( TW_BRAND ); ?> only asks for YouTube manage access.</p>
-						<?php endif; ?>
-						<a class="tw-btn tw-btn--primary" href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=tw_front_connect' ), 'tw_front_connect' ) ); ?>">Connect YouTube</a>
-						<p class="tw-connect-legal">By connecting, you agree to the <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube Terms of Service</a> and <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google Privacy Policy</a>.</p>
-					<?php endif; ?>
-					<?php if ( TW_Usage::can_view_global() ) : ?>
-						<p class="tw-quota-line"><?php echo esc_html( TW_Usage::admin_line_html() ); ?></p>
-					<?php endif; ?>
-				</div>
 			</div>
 		</details>
+
+		<section class="tw-panel" id="tw-youtube">
+			<div class="tw-card-ui">
+				<h2>YouTube</h2>
+				<?php if ( ! $site_ok ) : ?>
+					<p class="tw-warn">This site still needs a Google OAuth client in the WordPress admin UploadWriter settings. Ask the site owner to finish that once.</p>
+				<?php elseif ( $connected ) : ?>
+					<p class="tw-ok-line"><span class="tw-ok-check" aria-hidden="true"></span> Connected<?php echo $channel_label ? ': <strong>' . esc_html( $channel_label ) . '</strong>' : ''; ?></p>
+					<?php if ( TW_OAuth::needs_reconnect() ) : ?>
+						<p class="tw-warn">Please reconnect YouTube. <?php echo esc_html( TW_BRAND ); ?> needs you to approve access again (one time after the Google OAuth client update).</p>
+					<?php endif; ?>
+					<div class="tw-cta-row">
+						<a class="tw-btn" href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=tw_front_connect' ), 'tw_front_connect' ) ); ?>">Reconnect</a>
+						<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="tw-inline" onsubmit="return confirm('Disconnect YouTube from this account?');">
+							<?php wp_nonce_field( 'tw_front_disconnect' ); ?>
+							<input type="hidden" name="action" value="tw_front_disconnect">
+							<button type="submit" class="tw-btn tw-btn--danger">Disconnect</button>
+						</form>
+					</div>
+					<p class="tw-connect-legal">By connecting, you agree to the <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube Terms of Service</a> and <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google Privacy Policy</a>.</p>
+				<?php else : ?>
+					<?php if ( TW_OAuth::needs_reconnect() ) : ?>
+						<p class="tw-warn">Please reconnect YouTube. Your previous connection is no longer valid.</p>
+					<?php else : ?>
+						<p class="tw-muted">Connect the Google account that owns your channel. <?php echo esc_html( TW_BRAND ); ?> only asks for YouTube manage access.</p>
+					<?php endif; ?>
+					<a class="tw-btn tw-btn--primary" href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=tw_front_connect' ), 'tw_front_connect' ) ); ?>">Connect YouTube</a>
+					<p class="tw-connect-legal">By connecting, you agree to the <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">YouTube Terms of Service</a> and <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Google Privacy Policy</a>.</p>
+				<?php endif; ?>
+				<?php if ( TW_Usage::can_view_global() ) : ?>
+					<p class="tw-quota-line"><?php echo esc_html( TW_Usage::admin_line_html() ); ?></p>
+				<?php endif; ?>
+			</div>
+		</section>
 
 		<section class="tw-panel" id="tw-videos">
 			<div class="tw-panel-head">
@@ -682,9 +684,8 @@ class TW_Frontend {
 			<h2>Channel identity &amp; voice <?php echo $voice_ok ? '<span class="tw-chip tw-chip--ok">Saved</span>' : '<span class="tw-chip">Required</span>'; ?></h2>
 			<?php if ( ! $voice_ok ) : ?>
 				<p class="tw-warn">Tell UploadWriter who this channel is before Generate can run. Example values below are from Gregatron Games so you can see the shape; replace them with your channel.</p>
-			<?php else : ?>
-				<p class="tw-muted">These fields drive titles, tags, the description warning, chapters heading, and thumbnail channel-logo language. <code>{{channel_name}}</code> and other tokens in the prompts below pull from here.</p>
 			<?php endif; ?>
+			<p class="tw-muted">These fields drive titles, tags, the description warning, chapters heading, and thumbnail channel-logo language. Each label shows its merge tag (for example <code>{{channel_name}}</code>). Put that exact tag in a prompt below and Generate replaces it with the value you save here.</p>
 
 			<div class="tw-identity-grid">
 				<?php foreach ( $fields as $key => $meta ) : ?>
@@ -693,9 +694,10 @@ class TW_Frontend {
 					$example = TW_Settings::identity_example( $key );
 					$input_id = 'tw_' . $key;
 					$value = (string) ( $id[ $key ] ?? '' );
+					$merge_tag = '{{' . $key . '}}';
 					?>
 					<div class="tw-identity-field<?php echo 'textarea' === $type ? ' tw-identity-field--wide' : ''; ?>">
-						<label for="<?php echo esc_attr( $input_id ); ?>"><?php echo esc_html( $label ); ?></label>
+						<label for="<?php echo esc_attr( $input_id ); ?>"><?php echo esc_html( $label ); ?> <code class="tw-merge-tag"><?php echo esc_html( $merge_tag ); ?></code></label>
 						<?php if ( 'textarea' === $type ) : ?>
 							<textarea id="<?php echo esc_attr( $input_id ); ?>" name="<?php echo esc_attr( $input_id ); ?>" rows="3" placeholder="<?php echo esc_attr( $example ); ?>"><?php echo esc_textarea( $value ); ?></textarea>
 						<?php else : ?>
@@ -710,7 +712,7 @@ class TW_Frontend {
 
 			<details class="tw-prompt-dial"<?php echo $voice_ok ? '' : ' open'; ?>>
 				<summary>Dial in prompts (advanced)</summary>
-				<p class="tw-muted">Same control as the old Settings prompts. Tokens like <code>{{channel_name}}</code>, <code>{{warning_title}}</code>, and <code>{{channel_logo_brief}}</code> expand from the identity fields above when Generate runs.</p>
+				<p class="tw-muted">Paste any merge tag from the field labels above into these prompts. When Generate runs, <code>{{channel_name}}</code>, <code>{{warning_title}}</code>, <code>{{channel_logo_brief}}</code>, and the other tags expand to the saved identity values.</p>
 
 				<label for="tw_prompt">Channel voice prompt</label>
 				<textarea id="tw_prompt" name="tw_prompt" rows="16" class="tw-prompt-box code"><?php echo esc_textarea( TW_Settings::get( 'prompt' ) ); ?></textarea>
@@ -1359,7 +1361,7 @@ class TW_Frontend {
 		TW_Context::set_user( get_current_user_id() );
 		if ( ! TW_Settings::get( 'client_id' ) || ! TW_Settings::get( 'client_secret' ) ) {
 			$this->flash( 'Site Google OAuth is not configured yet.', 'error' );
-			wp_safe_redirect( self::url( 'account' ) );
+			wp_safe_redirect( self::url( 'account' ) . '#tw-youtube' );
 			exit;
 		}
 		// Google is off-site. wp_safe_redirect would bounce to wp-admin.
@@ -1376,7 +1378,7 @@ class TW_Frontend {
 		TW_Context::set_user( get_current_user_id() );
 		TW_OAuth::disconnect();
 		$this->flash( 'YouTube disconnected.', 'success' );
-		wp_safe_redirect( self::url( 'account' ) );
+		wp_safe_redirect( self::url( 'account' ) . '#tw-youtube' );
 		exit;
 	}
 
@@ -1389,7 +1391,7 @@ class TW_Frontend {
 		$state = isset( $_GET['state'] ) ? sanitize_text_field( wp_unslash( $_GET['state'] ) ) : ''; // phpcs:ignore
 		$error = isset( $_GET['error'] ) ? sanitize_text_field( wp_unslash( $_GET['error'] ) ) : ''; // phpcs:ignore
 
-		$done_url = self::url( 'account' );
+		$done_url = self::url( 'account' ) . '#tw-youtube';
 		if ( $error ) {
 			$this->flash( 'Google returned an error: ' . $error, 'error' );
 			wp_safe_redirect( $done_url );
@@ -1401,7 +1403,7 @@ class TW_Frontend {
 
 		if ( is_wp_error( $result ) ) {
 			$this->flash( $result->get_error_message(), 'error' );
-			wp_safe_redirect( self::url( 'account' ) );
+			wp_safe_redirect( $done_url );
 			exit;
 		}
 
@@ -1415,7 +1417,7 @@ class TW_Frontend {
 		}
 
 		$this->flash( $msg, $type );
-		wp_safe_redirect( self::url( 'account' ) );
+		wp_safe_redirect( $done_url );
 		exit;
 	}
 

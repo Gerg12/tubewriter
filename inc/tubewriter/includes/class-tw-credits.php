@@ -22,6 +22,7 @@ class TW_Credits {
 	const META_LAST_ACTIVE       = 'tw_last_active';
 	const META_TEST_ACCOUNT     = 'tw_test_account';
 	const META_UNLIMITED         = 'tw_unlimited';
+	const META_COMP_USAGE        = 'tw_comp_usage';
 	const OPTION_PROJECT_QUOTA   = 'tw_project_quota';
 	const OPTION_QUEUE_DB        = 'tw_push_queue_db_version';
 	const QUEUE_DB_VERSION       = '1';
@@ -29,6 +30,7 @@ class TW_Credits {
 	const PROJECT_DAILY_CAP      = 10000;
 	const BETA_CAP               = 25;
 	const MUSE_DAILY_CAP         = 1000;
+	const COMP_USAGE_KEEP_DAYS   = 60;
 
 	const PLANS = array(
 		'free'    => array(
@@ -73,6 +75,7 @@ class TW_Credits {
 		add_action( 'init', array( __CLASS__, 'maybe_install_queue' ) );
 		add_action( 'init', array( __CLASS__, 'maybe_clear_admin_daily_caps' ), 20 );
 		add_action( 'admin_init', array( __CLASS__, 'maybe_schedule_queue' ) );
+		add_action( 'admin_menu', array( __CLASS__, 'menu' ), 25 );
 		add_action( self::CRON_QUEUE, array( __CLASS__, 'process_queue' ) );
 		add_action( 'admin_post_tw_waitlist_invite', array( __CLASS__, 'handle_waitlist_invite' ) );
 	}
@@ -110,6 +113,153 @@ class TW_Credits {
 		} else {
 			delete_user_meta( $user_id, self::META_UNLIMITED );
 		}
+	}
+
+	/**
+	 * Allowed fields on the per-user comped/unlimited usage log.
+	 *
+	 * @return string[]
+	 */
+	public static function comp_usage_fields() {
+		return array( 'writing', 'thumb_standard', 'thumb_high', 'youtube_units' );
+	}
+
+	/**
+	 * Empty day row for tw_comp_usage.
+	 *
+	 * @return array{writing:int,thumb_standard:int,thumb_high:int,youtube_units:int}
+	 */
+	public static function empty_comp_usage_row() {
+		return array(
+			'writing'         => 0,
+			'thumb_standard'  => 0,
+			'thumb_high'      => 0,
+			'youtube_units'   => 0,
+		);
+	}
+
+	/**
+	 * Bump a Pacific-day counter for an unlimited (admin or whitelist) user.
+	 * Keeps about COMP_USAGE_KEEP_DAYS of history. No-op for non-unlimited users.
+	 *
+	 * @param int    $user_id
+	 * @param string $field   writing|thumb_standard|thumb_high|youtube_units
+	 * @param int    $delta
+	 */
+	public static function bump_comp_usage( $user_id, $field, $delta = 1 ) {
+		$user_id = (int) $user_id;
+		$delta   = (int) $delta;
+		$field   = (string) $field;
+		if ( $user_id < 1 || $delta < 1 || ! in_array( $field, self::comp_usage_fields(), true ) ) {
+			return;
+		}
+		if ( ! self::is_unlimited( $user_id ) ) {
+			return;
+		}
+		$day  = self::pacific_day();
+		$all  = get_user_meta( $user_id, self::META_COMP_USAGE, true );
+		$all  = is_array( $all ) ? $all : array();
+		$row  = isset( $all[ $day ] ) && is_array( $all[ $day ] ) ? $all[ $day ] : self::empty_comp_usage_row();
+		foreach ( self::comp_usage_fields() as $key ) {
+			$row[ $key ] = (int) ( $row[ $key ] ?? 0 );
+		}
+		$row[ $field ] = (int) $row[ $field ] + $delta;
+		$all[ $day ]   = $row;
+		ksort( $all );
+		if ( count( $all ) > self::COMP_USAGE_KEEP_DAYS ) {
+			$all = array_slice( $all, -self::COMP_USAGE_KEEP_DAYS, null, true );
+		}
+		update_user_meta( $user_id, self::META_COMP_USAGE, $all );
+		update_user_meta( $user_id, self::META_LAST_ACTIVE, time() );
+	}
+
+	/**
+	 * Sum one user's comped usage over the last N Pacific days (including today).
+	 *
+	 * @param int $user_id
+	 * @param int $days
+	 * @return array{writing:int,thumb_standard:int,thumb_high:int,youtube_units:int}
+	 */
+	public static function comp_usage_totals( $user_id, $days = 30 ) {
+		$user_id = (int) $user_id;
+		$days    = max( 1, (int) $days );
+		$out     = self::empty_comp_usage_row();
+		if ( $user_id < 1 ) {
+			return $out;
+		}
+		$all = get_user_meta( $user_id, self::META_COMP_USAGE, true );
+		$all = is_array( $all ) ? $all : array();
+		if ( empty( $all ) ) {
+			return $out;
+		}
+		ksort( $all );
+		$slice = array_slice( $all, -$days, null, true );
+		foreach ( $slice as $row ) {
+			if ( ! is_array( $row ) ) {
+				continue;
+			}
+			foreach ( self::comp_usage_fields() as $key ) {
+				$out[ $key ] += (int) ( $row[ $key ] ?? 0 );
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Today's Pacific-day row for one user.
+	 *
+	 * @param int $user_id
+	 * @return array{writing:int,thumb_standard:int,thumb_high:int,youtube_units:int}
+	 */
+	public static function comp_usage_today( $user_id ) {
+		$user_id = (int) $user_id;
+		$out     = self::empty_comp_usage_row();
+		if ( $user_id < 1 ) {
+			return $out;
+		}
+		$all = get_user_meta( $user_id, self::META_COMP_USAGE, true );
+		$all = is_array( $all ) ? $all : array();
+		$day = self::pacific_day();
+		$row = isset( $all[ $day ] ) && is_array( $all[ $day ] ) ? $all[ $day ] : array();
+		foreach ( self::comp_usage_fields() as $key ) {
+			$out[ $key ] = (int) ( $row[ $key ] ?? 0 );
+		}
+		return $out;
+	}
+
+	/**
+	 * Site admins plus whitelist-unlimited users, for the monitor table.
+	 *
+	 * @return WP_User[]
+	 */
+	public static function unlimited_monitor_users() {
+		$by_id = array();
+		$admins = get_users(
+			array(
+				'role'   => 'administrator',
+				'number' => 200,
+			)
+		);
+		foreach ( $admins as $user ) {
+			$by_id[ (int) $user->ID ] = $user;
+		}
+		$whitelisted = get_users(
+			array(
+				'meta_key'   => self::META_UNLIMITED, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+				'meta_value' => '1', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+				'number'     => 500,
+			)
+		);
+		foreach ( $whitelisted as $user ) {
+			$by_id[ (int) $user->ID ] = $user;
+		}
+		uasort(
+			$by_id,
+			static function ( $a, $b ) {
+				return strcasecmp( (string) $a->display_name, (string) $b->display_name );
+			}
+		);
+		return array_values( $by_id );
 	}
 
 	/** One-time: wipe inflated per-user daily counters for admins after the unlimited fix. */
@@ -346,6 +496,10 @@ class TW_Credits {
 	public static function spend_writing( $user_id = null ) {
 		$user_id = self::uid( $user_id );
 		if ( self::is_unlimited( $user_id ) ) {
+			self::bump_comp_usage( $user_id, 'writing', 1 );
+			if ( class_exists( 'TW_Launch' ) ) {
+				TW_Launch::record_writing_credit();
+			}
 			return true;
 		}
 		$left = self::writing_left( $user_id );
@@ -363,6 +517,11 @@ class TW_Credits {
 	public static function spend_thumb( $detail = 'standard', $user_id = null ) {
 		$user_id = self::uid( $user_id );
 		if ( self::is_unlimited( $user_id ) ) {
+			$thumb_field = ( 'high' === $detail ) ? 'thumb_high' : 'thumb_standard';
+			self::bump_comp_usage( $user_id, $thumb_field, 1 );
+			if ( class_exists( 'TW_Launch' ) ) {
+				TW_Launch::record_thumbnail_credit( $detail );
+			}
 			return true;
 		}
 		$cost = self::thumb_cost( $detail );
@@ -417,6 +576,8 @@ class TW_Credits {
 		}
 		$user_id = self::uid( $user_id );
 		if ( self::is_unlimited( $user_id ) ) {
+			// Skip plan daily meter; still log YouTube units for the unlimited monitor.
+			self::bump_comp_usage( $user_id, 'youtube_units', $units );
 			return;
 		}
 		$day     = self::pacific_day();
@@ -985,6 +1146,125 @@ class TW_Credits {
 		}
 		wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php' ) ) . '#waitlist' );
 		exit;
+	}
+
+	public static function menu() {
+		add_submenu_page(
+			'tubewriter',
+			'Unlimited usage',
+			'Unlimited usage',
+			'manage_options',
+			'tubewriter-unlimited-usage',
+			array( __CLASS__, 'page_unlimited_usage' )
+		);
+	}
+
+	/**
+	 * Admin monitor for writing/thumbnail credits and YouTube units used by
+	 * site admins and whitelist-unlimited users (going forward only).
+	 */
+	public static function page_unlimited_usage() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+		$users   = self::unlimited_monitor_users();
+		$today_d = self::pacific_day();
+		$totals_today = self::empty_comp_usage_row();
+		$totals_30    = self::empty_comp_usage_row();
+		$rows         = array();
+		foreach ( $users as $user ) {
+			$uid   = (int) $user->ID;
+			$today = self::comp_usage_today( $uid );
+			$d30   = self::comp_usage_totals( $uid, 30 );
+			$is_admin = user_can( $uid, 'manage_options' );
+			$type     = $is_admin ? 'Admin' : 'Whitelist';
+			if ( $is_admin && self::user_has_unlimited( $uid ) ) {
+				$type = 'Admin + whitelist';
+			}
+			$rows[] = array(
+				'user'  => $user,
+				'type'  => $type,
+				'today' => $today,
+				'd30'   => $d30,
+			);
+			foreach ( self::comp_usage_fields() as $key ) {
+				$totals_today[ $key ] += (int) $today[ $key ];
+				$totals_30[ $key ]    += (int) $d30[ $key ];
+			}
+		}
+		?>
+		<div class="wrap tw-wrap">
+			<h1>Unlimited usage</h1>
+			<p>
+				Writing credits, thumbnail credits, and YouTube API units used by site admins and whitelist-unlimited users.
+				Tracking starts when this monitor was deployed; there is no historical backfill.
+				Plan meters stay skipped for these accounts. Shared project 10,000 units/day still applies.
+			</p>
+			<p class="description">Pacific day today: <code><?php echo esc_html( $today_d ); ?></code></p>
+
+			<div class="tw-card" style="margin-top:16px;">
+				<h2>Per user</h2>
+				<table class="widefat striped">
+					<thead>
+						<tr>
+							<th>User</th>
+							<th>Type</th>
+							<th>Writing today</th>
+							<th>Thumb std today</th>
+							<th>Thumb high today</th>
+							<th>YouTube units today</th>
+							<th>Writing 30d</th>
+							<th>Thumb std 30d</th>
+							<th>Thumb high 30d</th>
+							<th>YouTube units 30d</th>
+						</tr>
+					</thead>
+					<tbody>
+						<?php if ( empty( $rows ) ) : ?>
+							<tr><td colspan="10">No site admins or whitelist-unlimited users found.</td></tr>
+						<?php else : ?>
+							<?php foreach ( $rows as $row ) :
+								$user = $row['user'];
+								$edit = get_edit_user_link( (int) $user->ID );
+								?>
+								<tr>
+									<td>
+										<?php if ( $edit ) : ?>
+											<a href="<?php echo esc_url( $edit ); ?>"><?php echo esc_html( $user->display_name ); ?></a>
+										<?php else : ?>
+											<?php echo esc_html( $user->display_name ); ?>
+										<?php endif; ?>
+										<br><span class="description"><?php echo esc_html( $user->user_email ); ?></span>
+									</td>
+									<td><?php echo esc_html( $row['type'] ); ?></td>
+									<td><?php echo esc_html( number_format_i18n( (int) $row['today']['writing'] ) ); ?></td>
+									<td><?php echo esc_html( number_format_i18n( (int) $row['today']['thumb_standard'] ) ); ?></td>
+									<td><?php echo esc_html( number_format_i18n( (int) $row['today']['thumb_high'] ) ); ?></td>
+									<td><?php echo esc_html( number_format_i18n( (int) $row['today']['youtube_units'] ) ); ?></td>
+									<td><?php echo esc_html( number_format_i18n( (int) $row['d30']['writing'] ) ); ?></td>
+									<td><?php echo esc_html( number_format_i18n( (int) $row['d30']['thumb_standard'] ) ); ?></td>
+									<td><?php echo esc_html( number_format_i18n( (int) $row['d30']['thumb_high'] ) ); ?></td>
+									<td><?php echo esc_html( number_format_i18n( (int) $row['d30']['youtube_units'] ) ); ?></td>
+								</tr>
+							<?php endforeach; ?>
+							<tr>
+								<th scope="row">Totals</th>
+								<td></td>
+								<td><strong><?php echo esc_html( number_format_i18n( (int) $totals_today['writing'] ) ); ?></strong></td>
+								<td><strong><?php echo esc_html( number_format_i18n( (int) $totals_today['thumb_standard'] ) ); ?></strong></td>
+								<td><strong><?php echo esc_html( number_format_i18n( (int) $totals_today['thumb_high'] ) ); ?></strong></td>
+								<td><strong><?php echo esc_html( number_format_i18n( (int) $totals_today['youtube_units'] ) ); ?></strong></td>
+								<td><strong><?php echo esc_html( number_format_i18n( (int) $totals_30['writing'] ) ); ?></strong></td>
+								<td><strong><?php echo esc_html( number_format_i18n( (int) $totals_30['thumb_standard'] ) ); ?></strong></td>
+								<td><strong><?php echo esc_html( number_format_i18n( (int) $totals_30['thumb_high'] ) ); ?></strong></td>
+								<td><strong><?php echo esc_html( number_format_i18n( (int) $totals_30['youtube_units'] ) ); ?></strong></td>
+							</tr>
+						<?php endif; ?>
+					</tbody>
+				</table>
+			</div>
+		</div>
+		<?php
 	}
 
 	private static function uid( $user_id = null ) {

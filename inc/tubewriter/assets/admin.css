@@ -541,6 +541,28 @@
 	width: 100%;
 	max-width: 100%;
 }
+.tw-thumb-line-with-color {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.tw-thumb-line-with-color input[type="text"] {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+.tw-thumb-line-with-color input[type="color"] {
+	flex: 0 0 auto;
+	width: 40px;
+	height: 32px;
+	padding: 0;
+	border: 1px solid #8c8f94;
+	border-radius: 4px;
+	background: #fff;
+	cursor: pointer;
+}
+.tw-thumb-line-with-color input[type="color"][data-empty="1"] {
+	opacity: 0.55;
+}
 .tw-thumb-style-preview {
 	margin: 10px 0 12px;
 	padding: 16px 18px;

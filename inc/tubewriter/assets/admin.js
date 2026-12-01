@@ -2433,7 +2433,11 @@ window.TWAjax = window.TWAjax || {
 			if (exclude && key === exclude && keys.length > 1) {
 				return;
 			}
-			var n = Math.max(1, parseInt(presets[key].weight, 10) || 1);
+			var n = parseInt(presets[key].weight, 10) || 0;
+			// weight 0 = manual-only (kept out of Proven auto / Next look rotation).
+			if (n <= 0) {
+				return;
+			}
 			for (var i = 0; i < n; i++) {
 				bag.push(key);
 			}
@@ -2445,7 +2449,13 @@ window.TWAjax = window.TWAjax || {
 	}
 
 	function nextThumbPresetKey(current) {
-		var keys = thumbPresetKeys();
+		var presets = thumbPresets();
+		var keys = thumbPresetKeys().filter(function (key) {
+			return (parseInt(presets[key].weight, 10) || 0) > 0;
+		});
+		if (!keys.length) {
+			keys = thumbPresetKeys();
+		}
 		if (!keys.length) {
 			return 'white_yellow_fire';
 		}
@@ -2454,6 +2464,26 @@ window.TWAjax = window.TWAjax || {
 			return keys[0];
 		}
 		return keys[(idx + 1) % keys.length];
+	}
+
+	function lockThumbColorInputs(style) {
+		if (!style) {
+			return;
+		}
+		function lock(input, hex, fallback) {
+			if (!input) {
+				return;
+			}
+			var val = String(hex || fallback || '#FFFFFF').toUpperCase();
+			if (!/^#[0-9A-F]{6}$/.test(val)) {
+				val = String(fallback || '#FFFFFF').toUpperCase();
+			}
+			input.value = val;
+			input.setAttribute('data-empty', '0');
+		}
+		lock(el.thumbStyleLine1, style.line1, '#FFFFFF');
+		lock(el.thumbStyleLine2, style.line2, '#FFE600');
+		lock(el.thumbStyleStroke, style.stroke, '#FF4500');
 	}
 
 	function clearThumbColorOverrides() {
@@ -2543,7 +2573,12 @@ window.TWAjax = window.TWAjax || {
 		if (effect === 'neon_glow') {
 			layers.push('0 0 6px ' + stroke, '0 0 14px ' + stroke);
 		} else if (effect === 'sticker_cut') {
-			layers.push('3px 3px 0 #fff', '5px 5px 0 #000');
+			// Thick stroke plate so dark fills stay readable on the dark preview canvas.
+			for (o = 3; o <= 6; o++) {
+				layers.push(o + 'px 0 0 ' + stroke, '-' + o + 'px 0 0 ' + stroke, '0 ' + o + 'px 0 ' + stroke, '0 -' + o + 'px 0 ' + stroke);
+				layers.push(o + 'px ' + o + 'px 0 ' + stroke, '-' + o + 'px -' + o + 'px 0 ' + stroke, o + 'px -' + o + 'px 0 ' + stroke, '-' + o + 'px ' + o + 'px 0 ' + stroke);
+			}
+			layers.push('4px 4px 0 #fff', '6px 6px 0 #000');
 		} else {
 			for (o = 3; o <= 4; o++) {
 				layers.push(o + 'px 0 0 ' + stroke, '-' + o + 'px 0 0 ' + stroke, '0 ' + o + 'px 0 ' + stroke, '0 -' + o + 'px 0 ' + stroke);
@@ -2551,6 +2586,21 @@ window.TWAjax = window.TWAjax || {
 			layers.push('3px 4px 0 rgba(0,0,0,.55)');
 		}
 		return { color: fill, textShadow: layers.join(', ') };
+	}
+
+	function syncThumbColorsIntoBrief() {
+		if (!el.thumbDesc) {
+			return;
+		}
+		var pack = resolveThumbPreviewPack();
+		var text = el.thumbDesc.value || '';
+		if (!/Line 1 fill is /i.test(text)) {
+			return;
+		}
+		text = text.replace(/Line 1 fill is #[0-9A-Fa-f]{6}/i, 'Line 1 fill is ' + pack.line1);
+		text = text.replace(/Line 2 fill is #[0-9A-Fa-f]{6}/i, 'Line 2 fill is ' + pack.line2);
+		text = text.replace(/using outer accent #[0-9A-Fa-f]{6}/i, 'using outer accent ' + pack.stroke);
+		el.thumbDesc.value = text;
 	}
 
 	function thumbCopyLine1() {
@@ -2671,9 +2721,15 @@ window.TWAjax = window.TWAjax || {
 		el.thumbStylePreviewL1.textContent = thumbCopyLine1() || 'TITLE LINE';
 		el.thumbStylePreviewL2.textContent = thumbCopyLine2() || 'SUBTITLE LINE';
 		if (el.thumbStylePreviewMeta) {
-			el.thumbStylePreviewMeta.textContent = pack.auto
-				? 'Next Write uses: ' + pack.label + (pack.why ? ' — ' + pack.why : '')
-				: 'Locked: ' + pack.label + (pack.why ? ' — ' + pack.why : '');
+			var custom = !!(thumbColorValue(el.thumbStyleLine1) || thumbColorValue(el.thumbStyleLine2) || thumbColorValue(el.thumbStyleStroke));
+			if (custom) {
+				el.thumbStylePreviewMeta.textContent = 'Colors from the swatches next to title / subtitle'
+					+ (pack.label ? ' · ' + pack.label : '');
+			} else {
+				el.thumbStylePreviewMeta.textContent = pack.auto
+					? 'Next Write uses: ' + pack.label + (pack.why ? ' — ' + pack.why : '')
+					: 'Locked: ' + pack.label + (pack.why ? ' — ' + pack.why : '');
+			}
 		}
 	}
 
@@ -2719,17 +2775,6 @@ window.TWAjax = window.TWAjax || {
 		} else {
 			el.thumbStyleResolved.hidden = true;
 			el.thumbStyleResolved.textContent = '';
-		}
-	}
-
-	function advanceAutoThumbPick(usedKey) {
-		if (el.thumbStylePreset && el.thumbStylePreset.value === 'random') {
-			S.thumbAutoPick = pickAutoThumbPreset(usedKey || '');
-			clearThumbColorOverrides();
-			if (el.thumbStyleEffect) {
-				el.thumbStyleEffect.value = 'random';
-			}
-			refreshThumbStylePreview();
 		}
 	}
 
@@ -2787,20 +2832,33 @@ window.TWAjax = window.TWAjax || {
 			}
 			input.addEventListener('input', function () {
 				input.setAttribute('data-empty', '0');
-				if (el.thumbStyleCustom) {
+				if (key === 'thumbStyleStroke' && el.thumbStyleCustom) {
 					el.thumbStyleCustom.open = true;
 				}
 				refreshThumbStylePreview();
+				syncThumbColorsIntoBrief();
+				saved.thumb_style_line1 = thumbColorValue(el.thumbStyleLine1);
+				saved.thumb_style_line2 = thumbColorValue(el.thumbStyleLine2);
+				saved.thumb_style_stroke = thumbColorValue(el.thumbStyleStroke);
 			});
 			input.addEventListener('change', function () {
 				input.setAttribute('data-empty', '0');
 				refreshThumbStylePreview();
+				syncThumbColorsIntoBrief();
+				saved.thumb_style_line1 = thumbColorValue(el.thumbStyleLine1);
+				saved.thumb_style_line2 = thumbColorValue(el.thumbStyleLine2);
+				saved.thumb_style_stroke = thumbColorValue(el.thumbStyleStroke);
 			});
 		});
 		if (el.thumbStyleClear) {
 			el.thumbStyleClear.addEventListener('click', function () {
 				clearThumbColorOverrides();
+				syncThumbColorInputsFromPack(resolveThumbPreviewPack());
 				refreshThumbStylePreview();
+				syncThumbColorsIntoBrief();
+				saved.thumb_style_line1 = '';
+				saved.thumb_style_line2 = '';
+				saved.thumb_style_stroke = '';
 			});
 		}
 		if (el.thumbStylePreset) {
@@ -2870,13 +2928,15 @@ window.TWAjax = window.TWAjax || {
 			el.thumbStyleEffect.value = 'random';
 		}
 		clearThumbColorOverrides();
+		// Show the staged combo colors in the swatches (still "empty" until the editor locks them).
+		syncThumbColorInputsFromPack(resolveThumbPreviewPack());
 		function restoreColor(input, hex) {
 			if (!input || !hex || !/^#[0-9A-Fa-f]{6}$/.test(hex)) {
 				return;
 			}
 			input.value = hex;
 			input.setAttribute('data-empty', '0');
-			if (el.thumbStyleCustom) {
+			if (input === el.thumbStyleStroke && el.thumbStyleCustom) {
 				el.thumbStyleCustom.open = true;
 			}
 		}
@@ -2928,17 +2988,28 @@ window.TWAjax = window.TWAjax || {
 				saved.thumb_style_resolved = label;
 				saved.thumb_style_why = why;
 				saved.thumb_style_last_preset = usedKey;
-				// Stay on Proven (auto) so the next Write gets a different combo.
+				// Stay on Proven (auto) in the dropdown; colors lock to what this brief used.
 				saved.thumb_style_preset = wasAuto ? 'random' : stylePayload.thumb_style_preset;
 				saved.thumb_style_effect = stylePayload.thumb_style_effect;
-				saved.thumb_style_line1 = stylePayload.thumb_style_line1;
-				saved.thumb_style_line2 = stylePayload.thumb_style_line2;
-				saved.thumb_style_stroke = stylePayload.thumb_style_stroke;
 				if (wasAuto && el.thumbStylePreset) {
 					el.thumbStylePreset.value = 'random';
 				}
 				if (d.thumb_games) {
 					fillThumbGameList(d.thumb_games);
+				}
+				if (d.thumb_style) {
+					// Keep title/subtitle swatches on the look that was baked into the brief.
+					lockThumbColorInputs(d.thumb_style);
+					saved.thumb_style_line1 = d.thumb_style.line1 || '';
+					saved.thumb_style_line2 = d.thumb_style.line2 || '';
+					saved.thumb_style_stroke = d.thumb_style.stroke || '';
+					if (usedKey) {
+						S.thumbAutoPick = usedKey;
+					}
+				} else {
+					saved.thumb_style_line1 = stylePayload.thumb_style_line1;
+					saved.thumb_style_line2 = stylePayload.thumb_style_line2;
+					saved.thumb_style_stroke = stylePayload.thumb_style_stroke;
 				}
 				setThumbCopyFields(
 					d.line_1 || stylePayload.thumb_line1 || '',
@@ -2965,10 +3036,9 @@ window.TWAjax = window.TWAjax || {
 				} else {
 					refreshThumbStylePreview();
 				}
-				advanceAutoThumbPick(usedKey);
 				say(label
-					? 'Brief ready (' + label + '). Edit title, subtitle, or game above, then create the thumbnail.'
-					: 'Brief ready. Edit title, subtitle, or game above, then create the thumbnail.', 'success');
+					? 'Brief ready (' + label + '). Tweak title, subtitle, or colors above, then create the thumbnail.'
+					: 'Brief ready. Tweak title, subtitle, or colors above, then create the thumbnail.', 'success');
 			});
 		});
 	}
@@ -3058,12 +3128,11 @@ window.TWAjax = window.TWAjax || {
 			say('Uploading thumbnail to YouTube…', 'info');
 			return callWrite('thumb_upload').then(function (d) {
 				saved.thumb_uploaded = d.uploaded || Math.floor(Date.now() / 1000);
-				if (d.url) {
-					el.thumbPreview.src = d.url + (d.url.indexOf('?') > -1 ? '&' : '?') + 't=' + Date.now();
-					var head = document.querySelector('.tw-head-thumb img');
-					if (head) {
-						head.src = el.thumbPreview.src;
-					}
+				// Keep the staged local 16:9 card in the editor. YouTube CDN "high"
+				// (hqdefault) is a letterboxed 4:3 frame and looks broken here.
+				var head = document.querySelector('.tw-head-thumb img');
+				if (head && d.list_url) {
+					head.src = d.list_url + (d.list_url.indexOf('?') > -1 ? '&' : '?') + 'v=' + Date.now();
 				}
 				updateThumbStatus();
 				say(d.message || 'Thumbnail uploaded to YouTube.', 'success');

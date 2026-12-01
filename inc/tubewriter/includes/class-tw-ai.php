@@ -344,7 +344,7 @@ TXT;
 				'line2'  => '#111111',
 				'stroke' => '#FFE600',
 				'effect' => 'sticker_cut',
-				'weight' => 2,
+				'weight' => 0,
 			),
 			'yellow_cyan_split'    => array(
 				'label'  => 'Yellow + cyan split',
@@ -443,7 +443,7 @@ TXT;
 				'line2'  => '#111111',
 				'stroke' => '#00E5FF',
 				'effect' => 'sticker_cut',
-				'weight' => 2,
+				'weight' => 0,
 			),
 			'black_on_lime'        => array(
 				'label'  => 'Black on lime',
@@ -452,7 +452,7 @@ TXT;
 				'line2'  => '#111111',
 				'stroke' => '#B8FF00',
 				'effect' => 'sticker_cut',
-				'weight' => 2,
+				'weight' => 0,
 			),
 			'white_coral_pop'      => array(
 				'label'  => 'White + coral pop',
@@ -542,7 +542,7 @@ TXT;
 				'line2'  => '#111111',
 				'stroke' => '#FFFFFF',
 				'effect' => 'sticker_cut',
-				'weight' => 1,
+				'weight' => 0,
 			),
 			'white_teal_depth'     => array(
 				'label'  => 'White + teal depth',
@@ -617,15 +617,24 @@ TXT;
 		$exclude = sanitize_key( (string) $exclude );
 		$bag     = array();
 		foreach ( $colors as $key => $pack ) {
-			if ( $exclude && $key === $exclude && count( $colors ) > 1 ) {
+			$n = (int) ( $pack['weight'] ?? 0 );
+			// weight 0 = manual-only (kept out of Proven auto).
+			if ( $n <= 0 ) {
 				continue;
 			}
-			$n = max( 1, (int) ( $pack['weight'] ?? 1 ) );
+			if ( $exclude && $key === $exclude ) {
+				continue;
+			}
 			for ( $i = 0; $i < $n; $i++ ) {
 				$bag[] = $key;
 			}
 		}
 		if ( ! $bag ) {
+			foreach ( $colors as $key => $pack ) {
+				if ( (int) ( $pack['weight'] ?? 0 ) > 0 ) {
+					return $key;
+				}
+			}
 			$keys = array_keys( $colors );
 			return $keys ? $keys[0] : 'white_yellow_fire';
 		}
