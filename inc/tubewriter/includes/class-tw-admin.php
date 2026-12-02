@@ -1881,6 +1881,8 @@ class TW_Admin {
 			$description = TW_AI::apply_thumb_style_to_brief( $description, TW_AI::resolve_thumb_style( $style ) );
 			$style       = array();
 		}
+		// Ensure editor Line 1 / Line 2 / Game always win over any typography rewrite.
+		$description = TW_AI::apply_thumb_facts_to_brief( $description, $line1, $line2, $game );
 		$facts = TW_AI::parse_thumb_brief_facts( $description );
 		$games = TW_AI::remember_thumb_game( $facts['game_name'] );
 		$intensity = TW_AI::normalize_enhance_intensity( $this->post( 'enhance_intensity' ) );

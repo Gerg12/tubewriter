@@ -2743,18 +2743,25 @@ window.TWAjax = window.TWAjax || {
 	 */
 	function thumbStylePayload(forDescribe) {
 		var pack = resolveThumbPreviewPack();
+		var l1 = thumbColorValue(el.thumbStyleLine1);
+		var l2 = thumbColorValue(el.thumbStyleLine2);
+		var st = thumbColorValue(el.thumbStyleStroke);
+		var hasCustomColors = !!(l1 || l2 || st);
 		var preset;
 		if (pack.auto) {
-			preset = forDescribe ? pack.key : 'random';
+			preset = (forDescribe || hasCustomColors) ? pack.key : 'random';
 		} else {
 			preset = el.thumbStylePreset ? el.thumbStylePreset.value : 'random';
 		}
+		var effect = el.thumbStyleEffect && el.thumbStyleEffect.value !== 'random'
+			? el.thumbStyleEffect.value
+			: (hasCustomColors ? pack.effect : 'random');
 		return {
 			thumb_style_preset: preset,
-			thumb_style_effect: el.thumbStyleEffect && el.thumbStyleEffect.value !== 'random' ? el.thumbStyleEffect.value : 'random',
-			thumb_style_line1: thumbColorValue(el.thumbStyleLine1),
-			thumb_style_line2: thumbColorValue(el.thumbStyleLine2),
-			thumb_style_stroke: thumbColorValue(el.thumbStyleStroke),
+			thumb_style_effect: effect,
+			thumb_style_line1: l1,
+			thumb_style_line2: l2,
+			thumb_style_stroke: st,
 			thumb_style_exclude: saved.thumb_style_last_preset || '',
 			thumb_style_auto: pack.auto ? '1' : '0',
 			thumb_line1: thumbCopyLine1(),
@@ -3095,7 +3102,12 @@ window.TWAjax = window.TWAjax || {
 					saved.thumb_description = d.description;
 				}
 				if (d.line_1 || d.line_2 || d.game_name) {
-					setThumbCopyFields(d.line_1 || '', d.line_2 || '', d.game_name || '', false);
+					setThumbCopyFields(
+						d.line_1 || null,
+						d.line_2 || null,
+						d.game_name || null,
+						false
+					);
 					saved.thumb_line1 = thumbCopyLine1();
 					saved.thumb_line2 = thumbCopyLine2();
 					saved.thumb_game = thumbCopyGame();

@@ -902,15 +902,24 @@ TXT;
 		if ( '' === $sentence ) {
 			return $description;
 		}
-		if ( preg_match( '/Line 1 is .+?Exact wording only — no paraphrase\./s', $description )
-			|| preg_match( '/Line 1 fill is .+?Exact wording only — no paraphrase\./s', $description ) ) {
-			$description = preg_replace(
-				'/Line 1 (?:is|fill is) .+?Exact wording only — no paraphrase\./s',
+		// Match only the typography color sentence — never "Line 1 is larger than Line 2." above Line 1:/Line 2:.
+		if ( preg_match( '/Line 1 fill is .+?Exact wording only — no paraphrase\./s', $description ) ) {
+			$updated = preg_replace(
+				'/Line 1 fill is .+?Exact wording only — no paraphrase\./s',
 				$sentence,
 				$description,
 				1
 			);
-			return is_string( $description ) ? $description : (string) $description;
+			return is_string( $updated ) ? $updated : $description;
+		}
+		if ( preg_match( '/Line 1 is white distressed heavy condensed lettering.+?Exact wording only — no paraphrase\./s', $description ) ) {
+			$updated = preg_replace(
+				'/Line 1 is white distressed heavy condensed lettering.+?Exact wording only — no paraphrase\./s',
+				$sentence,
+				$description,
+				1
+			);
+			return is_string( $updated ) ? $updated : $description;
 		}
 		if ( preg_match( '/(Line 2:\s*[^\n]+)\s*$/s', $description ) ) {
 			return rtrim( $description ) . "\n\n" . $sentence;
