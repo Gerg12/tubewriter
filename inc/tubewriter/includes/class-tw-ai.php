@@ -146,7 +146,12 @@ TXT;
 		$transcript = self::clean_transcript_for_ai( $input['transcript'] ?? '' );
 		$desc       = mb_substr( trim( (string) ( $input['current_description'] ?? '' ) ), 0, 6000 );
 		$notes      = mb_substr( trim( (string) ( $input['notes'] ?? '' ) ), 0, 4000 );
+		$game       = trim( (string) ( $input['game_name'] ?? '' ) );
+		$game_line  = '' !== $game
+			? "GAME NAME (creator-selected — use this exact official name in titles, the opening description sentence, tags, and hashtags; do not substitute another game even if the transcript sounds different):\n" . $game . "\n\n"
+			: "GAME NAME: (not set — infer carefully from the starting title, description, notes, and transcript)\n\n";
 		return "VIDEO LENGTH: " . ( $input['duration_label'] ?: 'unknown' ) . "\n\n"
+			. $game_line
 			. "STARTING TITLE: " . ( $input['current_title'] ?: '(none)' ) . "\n\n"
 			. "STARTING DESCRIPTION:\n" . ( $desc !== '' ? $desc : '(empty)' ) . "\n\n"
 			. "CREATOR NOTES (trust these over everything else):\n" . ( $notes !== '' ? $notes : '(none)' ) . "\n\n"
@@ -170,6 +175,7 @@ TXT;
 				'n' => trim( (string) ( $input['notes'] ?? '' ) ),
 				's' => trim( (string) ( $input['current_title'] ?? '' ) ),
 				'd' => trim( (string) ( $input['current_description'] ?? '' ) ),
+				'g' => trim( (string) ( $input['game_name'] ?? '' ) ),
 				'l' => (string) ( $input['duration_label'] ?? '' ),
 				'v' => $voice,
 				'm' => $model,

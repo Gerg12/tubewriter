@@ -299,7 +299,8 @@ window.TWAjax = window.TWAjax || {
 		thumbLine2: $('tw-thumb-line2'),
 		thumbGame: $('tw-thumb-game'),
 		thumbGameList: $('tw-thumb-game-list'),
-		plSelect: $('tw-pl-select'), plRough: $('tw-pl-rough'), plTitle: $('tw-pl-title'),
+		plSelect: $('tw-pl-select'), plSearch: $('tw-pl-search'), plFilterHint: $('tw-pl-filter-hint'),
+		plRough: $('tw-pl-rough'), plTitle: $('tw-pl-title'),
 		plDesc: $('tw-pl-desc'), plPrivacy: $('tw-pl-privacy'),
 		schedDate: $('tw-sched-date'), schedTime: $('tw-sched-time'),
 		review: $('tw-review'), actions: $('tw-actions'), ack: $('tw-ack'),
@@ -551,6 +552,7 @@ window.TWAjax = window.TWAjax || {
 		data.append('current_description', seedDesc);
 		data.append('transcript', transcript);
 		data.append('notes', notes);
+		data.append('thumb_game', thumbCopyGame());
 		Object.keys(extra || {}).forEach(function (k) { data.append(k, extra[k]); });
 		TWAjax.stamp(data);
 
@@ -979,6 +981,8 @@ window.TWAjax = window.TWAjax || {
 				spent.generate = true;
 			}
 			saved.ai_generated = 1;
+			saved.thumb_game = thumbCopyGame();
+			rememberThumbGameLocal(saved.thumb_game);
 			fillDetails(d.pkg);
 			showUndo(true);
 			if (S.step === 2) {
@@ -1994,6 +1998,10 @@ window.TWAjax = window.TWAjax || {
 	}
 
 	function guessGameName() {
+		var picked = thumbCopyGame();
+		if (picked) {
+			return picked;
+		}
 		var title = (el.title && el.title.value) || (el.seedTitle && el.seedTitle.value) || '';
 		title = String(title).replace(/\s+/g, ' ').trim();
 		if (!title) {
@@ -2001,6 +2009,17 @@ window.TWAjax = window.TWAjax || {
 		}
 		var cut = title.split(/[:|\-–—]/);
 		return (cut[0] || title).trim();
+	}
+
+	function syncGameEcho() {
+		var echo = $('tw-thumb-game-echo');
+		if (!echo) {
+			return;
+		}
+		var name = thumbCopyGame();
+		echo.textContent = name
+			? ('Game from step 1: ' + name + '. Change it there if the wrong title is leaking into the brief.')
+			: 'Game is set in step 1 (Source). Change it there if the wrong title is leaking into the brief.';
 	}
 
 	function saveLogos(extra) {
@@ -2636,6 +2655,7 @@ window.TWAjax = window.TWAjax || {
 		}
 		if (el.thumbGame && game != null) {
 			el.thumbGame.value = String(game || '');
+			syncGameEcho();
 		}
 		if (syncBrief !== false) {
 			syncThumbFactsIntoBrief();
@@ -2886,17 +2906,25 @@ window.TWAjax = window.TWAjax || {
 				return;
 			}
 			input.addEventListener('input', function () {
-				syncThumbFactsIntoBrief();
-				refreshThumbStylePreview();
+				if (key === 'thumbGame') {
+					syncGameEcho();
+				} else {
+					syncThumbFactsIntoBrief();
+					refreshThumbStylePreview();
+				}
 			});
 			input.addEventListener('change', function () {
 				if (key === 'thumbLine1' || key === 'thumbLine2') {
 					input.value = String(input.value || '').toUpperCase();
+					syncThumbFactsIntoBrief();
+					refreshThumbStylePreview();
 				}
-				syncThumbFactsIntoBrief();
-				refreshThumbStylePreview();
 				if (key === 'thumbGame') {
 					rememberThumbGameLocal(input.value);
+					saved.thumb_game = thumbCopyGame();
+					syncGameEcho();
+					syncThumbFactsIntoBrief();
+					refreshThumbStylePreview();
 				}
 			});
 		});
@@ -2958,6 +2986,7 @@ window.TWAjax = window.TWAjax || {
 			saved.thumb_game || facts.game || '',
 			false
 		);
+		syncGameEcho();
 		showThumbStyleResolved(saved.thumb_style_resolved || '', saved.thumb_style_why || '');
 		wireThumbStyleColors();
 		refreshThumbStylePreview();
@@ -3163,25 +3192,108 @@ window.TWAjax = window.TWAjax || {
 		r.addEventListener('change', togglePlaylist);
 	});
 
+	function playlistFilterQuery(q) {
+		return String(q || '').trim().toLowerCase();
+	}
+
+	function playlistMatchesQuery(p, q) {
+		if (!q) {
+			return true;
+		}
+		return String(p.title || '').toLowerCase().indexOf(q) !== -1;
+	}
+
+	function playlistFiltered(list, q, keepId) {
+		list = list || [];
+		q = playlistFilterQuery(q);
+		var out = list.filter(function (p) { return playlistMatchesQuery(p, q); });
+		if (keepId && q) {
+			var kept = list.filter(function (p) { return p.id === keepId; })[0];
+			if (kept && !out.some(function (p) { return p.id === keepId; })) {
+				out = [kept].concat(out);
+			}
+		}
+		return out;
+	}
+
+	function playlistOptionsHtml(list, want) {
+		return '<option value="">Pick a playlist...</option>' + (list || []).map(function (p) {
+			return '<option value="' + esc(p.id) + '" data-title="' + esc(p.title) + '"' + (p.id === want ? ' selected' : '') + '>' +
+				esc(p.title) + ' (' + p.count + ' videos, ' + esc(p.privacy) + ')</option>';
+		}).join('');
+	}
+
+	function playlistFilterHintText(shown, total, q) {
+		q = playlistFilterQuery(q);
+		if (!total) {
+			return '';
+		}
+		if (!q) {
+			return total === 1 ? '1 playlist' : (total + ' playlists');
+		}
+		if (!shown) {
+			return 'No playlists match "' + q + '"';
+		}
+		return 'Showing ' + shown + ' of ' + total;
+	}
+
+	function renderPlaylistSelect(selectEl, hintEl, query, want) {
+		if (!selectEl) {
+			return;
+		}
+		want = want || selectEl.dataset.want || selectEl.value || '';
+		var all = S.playlists || [];
+		var filtered = playlistFiltered(all, query, want);
+		selectEl.innerHTML = playlistOptionsHtml(filtered, want);
+		if (want) {
+			selectEl.value = want;
+			if (selectEl.value !== want) {
+				selectEl.value = '';
+			}
+		}
+		if (hintEl) {
+			var text = playlistFilterHintText(filtered.length, all.length, query);
+			hintEl.textContent = text;
+			hintEl.hidden = !text;
+		}
+	}
+
+	function fillStepPlaylistSelect() {
+		renderPlaylistSelect(
+			el.plSelect,
+			el.plFilterHint,
+			el.plSearch ? el.plSearch.value : '',
+			el.plSelect.dataset.want || ''
+		);
+	}
+
 	function loadPlaylists(force) {
 		if (S.playlists && !force) {
+			fillStepPlaylistSelect();
 			return Promise.resolve();
 		}
 		el.plSelect.innerHTML = '<option value="">Loading playlists...</option>';
+		if (el.plFilterHint) {
+			el.plFilterHint.hidden = true;
+			el.plFilterHint.textContent = '';
+		}
 		return call('playlists').then(function (list) {
 			S.playlists = list;
-			var want = el.plSelect.dataset.want || '';
-			el.plSelect.innerHTML = '<option value="">Pick a playlist...</option>' + list.map(function (p) {
-				return '<option value="' + esc(p.id) + '" data-title="' + esc(p.title) + '"' + (p.id === want ? ' selected' : '') + '>' +
-					esc(p.title) + ' (' + p.count + ' videos, ' + esc(p.privacy) + ')</option>';
-			}).join('');
+			fillStepPlaylistSelect();
 		}).catch(function (e) {
 			el.plSelect.innerHTML = '<option value="">Could not load playlists</option>';
+			if (el.plFilterHint) {
+				el.plFilterHint.hidden = true;
+			}
 			say(e.message, 'error');
 		});
 	}
 	wire($('tw-pl-refresh'), 'Loading...', function () { return loadPlaylists(true); });
 	el.plSelect.addEventListener('change', function () { el.plSelect.dataset.want = el.plSelect.value; });
+	if (el.plSearch) {
+		el.plSearch.addEventListener('input', fillStepPlaylistSelect);
+		el.plSearch.addEventListener('search', fillStepPlaylistSelect);
+	}
 
 	wire($('tw-pl-polish'), 'Polishing...', function () {
 		if (!warnIfSpent('playlist', 'playlist SEO polish for this video')) {
@@ -3233,6 +3345,11 @@ window.TWAjax = window.TWAjax || {
 		canSchedule = cur.privacyStatus === 'private' || cur.privacyStatus === 'unlisted';
 		$('tw-sched-locked').hidden = canSchedule;
 		$('tw-sched-controls').hidden = !canSchedule;
+		// Public videos hide Go live controls; force Leave as is so Review/Publish
+		// still send a valid schedule (playlist-only retries after publish-now).
+		if (!canSchedule && radio('tw-sched-mode') !== 'keep') {
+			setRadio('tw-sched-mode', 'keep');
+		}
 		var scheduling = radio('tw-sched-mode') === 'set';
 		$('tw-sched-set').hidden = !scheduling;
 		var views = $('tw-cal-views');
@@ -3688,21 +3805,20 @@ window.TWAjax = window.TWAjax || {
 		}, 80);
 	}
 
-	function playlistPickOptionsHtml() {
-		var list = S.playlists || [];
+	function playlistPickOptionsHtml(query) {
 		var want = el.plSelect.dataset.want || el.plSelect.value || '';
-		return '<option value="">Pick a playlist...</option>' + list.map(function (p) {
-			return '<option value="' + esc(p.id) + '"' + (p.id === want ? ' selected' : '') + '>' +
-				esc(p.title) + ' (' + p.count + ' videos, ' + esc(p.privacy) + ')</option>';
-		}).join('');
+		return playlistOptionsHtml(playlistFiltered(S.playlists || [], query, want), want);
 	}
 
 	function applyPlaylistFromReview(id) {
 		setRadio('tw-pl-mode', 'existing');
 		togglePlaylist();
 		el.plSelect.dataset.want = id;
+		if (el.plSearch) {
+			el.plSearch.value = '';
+		}
 		if (S.playlists) {
-			el.plSelect.innerHTML = playlistPickOptionsHtml();
+			fillStepPlaylistSelect();
 		}
 		el.plSelect.value = id;
 		return runReview();
@@ -3713,6 +3829,12 @@ window.TWAjax = window.TWAjax || {
 		togglePlaylist();
 		el.plSelect.dataset.want = '';
 		el.plSelect.value = '';
+		if (el.plSearch) {
+			el.plSearch.value = '';
+		}
+		if (S.playlists) {
+			fillStepPlaylistSelect();
+		}
 		return runReview();
 	}
 
@@ -3732,11 +3854,13 @@ window.TWAjax = window.TWAjax || {
 				}
 				if (needsPick) {
 					h += '<div class="tw-fix-inline" data-fix-playlist>' +
-						'<label for="tw-review-pl-select">Playlist</label>' +
+						'<label for="tw-review-pl-search">Playlist</label>' +
+						'<input type="search" id="tw-review-pl-search" class="regular-text tw-pl-search" placeholder="Search playlists by name" autocomplete="off">' +
 						'<div class="tw-inline">' +
 						'<select id="tw-review-pl-select">' + playlistPickOptionsHtml() + '</select>' +
 						'<button type="button" class="button" data-fix-pl-none>Leave playlists as they are</button>' +
 						'</div>' +
+						'<p class="description" id="tw-review-pl-filter-hint"></p>' +
 						'<p class="description">Or <button type="button" class="tw-fix-link" data-fix-step="4" data-fix-focus="tw-pl-select" data-fix-key="playlist">open the Playlist step</button>.</p>' +
 						'</div>';
 				}
@@ -3799,13 +3923,28 @@ window.TWAjax = window.TWAjax || {
 		var plFix = el.review.querySelector('[data-fix-playlist]');
 		if (plFix) {
 			var pick = plFix.querySelector('#tw-review-pl-select');
+			var reviewSearch = plFix.querySelector('#tw-review-pl-search');
+			var reviewHint = plFix.querySelector('#tw-review-pl-filter-hint');
+			function fillReviewPlaylistSelect() {
+				renderPlaylistSelect(
+					pick,
+					reviewHint,
+					reviewSearch ? reviewSearch.value : '',
+					el.plSelect.dataset.want || (pick ? pick.value : '') || ''
+				);
+			}
 			if (pick) {
+				fillReviewPlaylistSelect();
 				pick.addEventListener('change', function () {
 					if (!pick.value) {
 						return;
 					}
 					applyPlaylistFromReview(pick.value);
 				});
+			}
+			if (reviewSearch) {
+				reviewSearch.addEventListener('input', fillReviewPlaylistSelect);
+				reviewSearch.addEventListener('search', fillReviewPlaylistSelect);
 			}
 			var noneBtn = plFix.querySelector('[data-fix-pl-none]');
 			if (noneBtn) {
@@ -3943,10 +4082,40 @@ window.TWAjax = window.TWAjax || {
 			if (d.ok) {
 				S.events = null;
 			}
+			var doneOutcome = d.outcome || outcome;
+			// Keep local privacy / Go live in sync after a write so playlist retries work.
+			if (d.wrote && doneOutcome.kind === 'live_now') {
+				cur.privacyStatus = 'public';
+				boot.publishAtLocal = null;
+			} else if (d.wrote && (doneOutcome.kind === 'scheduled' || doneOutcome.kind === 'keep_scheduled')) {
+				cur.privacyStatus = 'private';
+			}
+			if (d.playlist_id) {
+				setRadio('tw-pl-mode', 'existing');
+				el.plSelect.dataset.want = d.playlist_id;
+				if (S.playlists) {
+					var known = S.playlists.some(function (p) { return p.id === d.playlist_id; });
+					if (!known) {
+						S.playlists.push({
+							id: d.playlist_id,
+							title: d.playlist_title || 'New playlist',
+							count: 0,
+							privacy: el.plPrivacy ? el.plPrivacy.value : 'public'
+						});
+					}
+					fillStepPlaylistSelect();
+				}
+				el.plSelect.value = d.playlist_id;
+				togglePlaylist();
+			}
+			setRadio('tw-sched-mode', 'keep');
+			try { toggleSchedule(); } catch (e) { /* step 5 not ready */ }
 			$('tw-confirm').hidden = true;
 			el.results.hidden = false;
 			var back = boot.backUrl ? '<a class="button button-primary button-hero" href="' + esc(boot.backUrl) + '">Done — back to videos</a> ' : '';
-			var doneOutcome = d.outcome || outcome;
+			var retryPl = !d.ok && d.wrote
+				? '<p class="tw-done-lead">Listing already landed. Set Go live to <strong>Leave as is</strong> (done automatically), keep your playlist choice, then run Review → Publish again to finish the playlist.</p>'
+				: '';
 			var doneLead = 'You\'re finished here. Head back to your videos, or open Studio for game title and end screen.';
 			if (d.ok && (doneOutcome.kind === 'scheduled' || doneOutcome.kind === 'keep_scheduled')) {
 				doneLead = 'Listing is on YouTube. The video is scheduled for ' + doneOutcome.label + ' and is not live yet.';
@@ -3954,7 +4123,7 @@ window.TWAjax = window.TWAjax || {
 				doneLead = 'Listing is on YouTube and the video is public now.';
 			}
 			el.results.innerHTML = '<div class="tw-msg tw-msg-' + (d.ok ? 'success' : 'error') + '"><strong>' + esc(d.message) + '</strong>' +
-				(d.ok ? '<p class="tw-done-lead">' + esc(doneLead) + '</p>' : '') +
+				(d.ok ? '<p class="tw-done-lead">' + esc(doneLead) + '</p>' : retryPl) +
 				'</div>' +
 				'<ul class="tw-result-list">' + d.results.map(function (r) {
 					return '<li class="' + (r.ok ? 'ok' : 'bad') + '">' + (r.ok ? '✔ ' : '✖ ') + esc(r.text) + '</li>';

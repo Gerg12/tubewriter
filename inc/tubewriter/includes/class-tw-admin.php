@@ -633,6 +633,7 @@ class TW_Admin {
 					'Gathers what the AI writes from: the transcript, a starting title and description, and your notes. These boxes are not the listing that goes on YouTube.',
 					array(
 						'Click <strong>Pull YouTube captions</strong>, or paste a transcript. Skip it if there are no captions.',
+						'Set the <strong>Game</strong> early. Generate and the thumbnail step use that exact name so the listing does not invent the wrong title from the transcript.',
 						'Check the <strong>starting title and description</strong>. They are filled in from YouTube as ideas for the AI, not the finished listing. If you changed them in Studio after opening this page, click <strong>Refresh from YouTube</strong> in the header (about 1 unit).',
 						'Add <strong>notes</strong>: key moments with rough times (each becomes a chapter) and anything the AI must get right.',
 						'Pick <strong>Gemini</strong> or <strong>ChatGPT</strong> next to <strong>Generate with AI</strong>, then generate. Or click <strong>Fill in by hand</strong>. The real draft appears in step 2 below. Generate asks before it overwrites that draft. It does not save to YouTube, and you can undo. A busy model is not the YouTube sign-in.',
@@ -649,12 +650,17 @@ class TW_Admin {
 				<textarea id="tw-transcript" rows="12" class="large-text code" placeholder="Pull captions, or paste a transcript (plain text with timestamps, SRT or VTT all work)."></textarea>
 				<p class="description">Pulling captions costs 250 of your 10,000 daily YouTube API units. UploadWriter remembers when a pull already ran, including pulls that found nothing, so old videos are not charged again by accident.</p>
 
+				<label for="tw-thumb-game">Game</label>
+				<input type="text" id="tw-thumb-game" class="large-text" list="tw-thumb-game-list" maxlength="120" placeholder="Start typing a game you have used before" autocomplete="off">
+				<datalist id="tw-thumb-game-list"></datalist>
+				<p class="description">Set this before Generate. The AI uses this exact name in the title, description, tags, and thumbnail — so a wrong guess from the transcript does not get baked into the listing.</p>
+
 				<div class="tw-guide" id="tw-guide">
 					<strong>No transcript? Skim the video and fill in the boxes below.</strong>
 					<p>Those boxes are raw material for the AI, not the finished YouTube listing. A few honest lines beat a long vague paragraph.</p>
 					<ol>
 						<li><strong>Starting title:</strong> what the video is in a few words. <em>Gates of Hell, stole their 88 with a Churchill</em></li>
-						<li><strong>Starting description:</strong> 2 or 3 sentences of facts for the AI to rewrite. The game and mode, who you played with, how it went and how it ended. Do not polish the final description here.</li>
+						<li><strong>Starting description:</strong> 2 or 3 sentences of facts for the AI to rewrite. Mode, who you played with, how it went and how it ended (game name is the field above). Do not polish the final description here.</li>
 						<li><strong>Notes:</strong> the best moments with rough times, one per line. Each one becomes a chapter.
 							<br><code>2:30 Mike drives the supply truck into an open field</code>
 							<br><code>11:15 we capture their 88 and turn it on them</code>
@@ -860,9 +866,7 @@ class TW_Admin {
 								</div>
 							</div>
 						</div>
-						<label for="tw-thumb-game">Game</label>
-						<input type="text" id="tw-thumb-game" class="large-text" list="tw-thumb-game-list" maxlength="120" placeholder="Start typing a game you have used before" autocomplete="off">
-						<datalist id="tw-thumb-game-list"></datalist>
+						<p class="description" id="tw-thumb-game-echo">Game is set in step 1 (Source). Change it there if the wrong title is leaking into the brief.</p>
 					</div>
 					<div class="tw-thumb-style-preview" id="tw-thumb-style-preview" aria-live="polite">
 						<p class="tw-thumb-style-preview-line1" id="tw-thumb-style-preview-l1">TITLE LINE</p>
@@ -1050,8 +1054,13 @@ class TW_Admin {
 				<p><label class="tw-radio"><input type="radio" name="tw-pl-mode" value="none" checked> Leave playlists as they are</label></p>
 				<p><label class="tw-radio"><input type="radio" name="tw-pl-mode" value="existing"> Add to an existing playlist</label></p>
 				<div class="tw-sub" id="tw-pl-existing" hidden>
-					<select id="tw-pl-select"><option value="">Loading playlists...</option></select>
-					<button type="button" class="button" id="tw-pl-refresh">Refresh list</button>
+					<label for="tw-pl-search" class="screen-reader-text">Search playlists</label>
+					<input type="search" id="tw-pl-search" class="regular-text tw-pl-search" placeholder="Search playlists by name" autocomplete="off">
+					<div class="tw-inline">
+						<select id="tw-pl-select"><option value="">Loading playlists...</option></select>
+						<button type="button" class="button" id="tw-pl-refresh">Refresh list</button>
+					</div>
+					<p class="description" id="tw-pl-filter-hint" hidden></p>
 				</div>
 				<p><label class="tw-radio"><input type="radio" name="tw-pl-mode" value="new"> Create a new playlist and add this video</label></p>
 				<div class="tw-sub" id="tw-pl-new" hidden>
@@ -1365,6 +1374,7 @@ class TW_Admin {
 				'notes'             => $input['notes'],
 				'seed_title'        => $input['current_title'],
 				'seed_desc'         => $input['current_description'],
+				'thumb_game'        => (string) ( $input['game_name'] ?? '' ),
 				'pkg'               => $this->pkg_from_post(),
 				'opts'              => $this->opts_from_post(),
 				'thumb_description' => $this->post( 'thumb_description', true ),
@@ -2439,6 +2449,21 @@ class TW_Admin {
 			wp_send_json_error( $result->get_error_message() );
 		}
 		TW_Rate_Limit::hit( 'publish', $input['video'], $rl_opts );
+		// After publish-now (or a partial that already went live), persist Go live as
+		// "Leave as is" so a reload can still finish a failed playlist step.
+		if ( ! empty( $result['wrote'] ) && 'now' === ( $opts['schedule']['mode'] ?? '' ) ) {
+			$opts['schedule']['mode'] = 'keep';
+		}
+		if ( ! empty( $result['playlist_id'] ) ) {
+			$opts['playlist'] = array_merge(
+				(array) ( $opts['playlist'] ?? array() ),
+				array(
+					'mode'  => 'existing',
+					'id'    => (string) $result['playlist_id'],
+					'title' => (string) ( $result['playlist_title'] ?? ( $opts['playlist']['title'] ?? '' ) ),
+				)
+			);
+		}
 		$this->save_state(
 			$input['video'],
 			array(
@@ -2527,9 +2552,13 @@ class TW_Admin {
 			'notes'        => $input['notes'],
 			'seed_title'   => $input['current_title'],
 			'seed_desc'    => $input['current_description'],
+			'thumb_game'   => (string) ( $input['game_name'] ?? '' ),
 			'pkg'          => $check['pkg'],
 			'ai_generated' => 1,
 		);
+		if ( '' !== trim( (string) ( $input['game_name'] ?? '' ) ) ) {
+			TW_AI::remember_thumb_game( (string) $input['game_name'] );
+		}
 		if ( 'revise' === $kind ) {
 			$extra['ai_revised'] = 1;
 		}
@@ -2605,14 +2634,19 @@ class TW_Admin {
 	private function input() {
 		$transcript = $this->post( 'transcript', true );
 		$duration   = (int) $this->post( 'duration' );
+		$game       = sanitize_text_field( $this->post( 'thumb_game' ) );
+		if ( '' === $game ) {
+			$game = sanitize_text_field( $this->post( 'game_name' ) );
+		}
 		return array(
-			'video'          => $this->post( 'video' ),
-			'transcript'     => TW_Transcript::normalize( $transcript ),
-			'notes'          => $this->post( 'notes', true ),
-			'duration'       => $duration,
-			'duration_label' => $duration ? TW_Transcript::fmt( $duration ) : '',
+			'video'               => $this->post( 'video' ),
+			'transcript'          => TW_Transcript::normalize( $transcript ),
+			'notes'               => $this->post( 'notes', true ),
+			'duration'            => $duration,
+			'duration_label'      => $duration ? TW_Transcript::fmt( $duration ) : '',
 			'current_title'       => $this->post( 'current_title' ),
 			'current_description' => $this->post( 'current_description', true ),
+			'game_name'           => $game,
 		);
 	}
 

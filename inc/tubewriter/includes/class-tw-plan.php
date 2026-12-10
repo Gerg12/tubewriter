@@ -53,6 +53,12 @@ class TW_Plan {
 		$sched_in = (array) ( $opts['schedule'] ?? array() );
 		$sched_mode = (string) ( $sched_in['mode'] ?? 'keep' );
 		$can_go_live = TW_YouTube::can_schedule_from_privacy( $current['privacyStatus'] );
+		// Already public: treat leftover Publish now / Schedule as "Leave as is" so a
+		// playlist-only retry after a partial publish is not blocked.
+		if ( in_array( $sched_mode, array( 'now', 'set' ), true ) && 'public' === $current['privacyStatus'] ) {
+			$warn[]     = 'This video is already public. Go live was left as is so other changes (like playlist) can still apply.';
+			$sched_mode = 'keep';
+		}
 		if ( 'now' === $sched_mode ) {
 			if ( ! $can_go_live ) {
 				$errors[] = 'This video is ' . $current['privacyStatus'] . ', so it can\'t be published now from here. Set privacy to Private or Unlisted first, or set Go live to "Leave as is".';
@@ -366,35 +372,50 @@ class TW_Plan {
 		$results = array();
 		$ok      = true;
 		$wrote   = false;
+		$write   = null;
 
-		// 2. Video details, optional privacy, and schedule.
-		$write = TW_YouTube::write_video(
-			$video,
-			$plan['details'],
-			$plan['schedule']['mode'],
-			$plan['schedule']['at'],
-			(string) ( $plan['privacy'] ?? '' )
-		);
-		if ( is_wp_error( $write ) ) {
-			$results[] = array( 'ok' => false, 'text' => 'Video details NOT updated: ' . $write->get_error_message() );
-			$ok        = false;
-		} else {
-			$wrote     = true;
-			$results[] = array( 'ok' => true, 'text' => 'Title, description, tags, category and language updated' );
-			if ( ! empty( $plan['privacy'] ) && 'keep' === $plan['schedule']['mode'] ) {
-				$results[] = array( 'ok' => true, 'text' => 'Visibility set to ' . $plan['privacy'] );
-			}
-			if ( 'now' === $plan['schedule']['mode'] ) {
-				$results[] = array( 'ok' => true, 'text' => 'Made public on YouTube (live now)' );
-			} elseif ( 'set' === $plan['schedule']['mode'] ) {
-				$results[] = array( 'ok' => true, 'text' => 'Scheduled for ' . $plan['schedule']['label'] . ' — not live yet' );
-			} elseif ( ! empty( $plan['outcome']['kind'] ) && 'keep_scheduled' === $plan['outcome']['kind'] ) {
-				$results[] = array( 'ok' => true, 'text' => 'Still scheduled for ' . $plan['outcome']['label'] . ' — not live yet' );
+		// Skip videos.update when only the playlist action remains (common after a
+		// partial publish where listing already landed but playlistItems failed).
+		$needs_write = false;
+		foreach ( (array) ( $plan['rows'] ?? array() ) as $row ) {
+			if ( ! empty( $row['changed'] ) && ( $row['key'] ?? '' ) !== 'playlist' ) {
+				$needs_write = true;
+				break;
 			}
 		}
 
-		// 3. Playlist, only if the video update worked.
-		if ( $ok && 'none' !== $plan['playlist']['mode'] ) {
+		// 2. Video details, optional privacy, and schedule.
+		if ( $needs_write ) {
+			$write = TW_YouTube::write_video(
+				$video,
+				$plan['details'],
+				$plan['schedule']['mode'],
+				$plan['schedule']['at'],
+				(string) ( $plan['privacy'] ?? '' )
+			);
+			if ( is_wp_error( $write ) ) {
+				$results[] = array( 'ok' => false, 'text' => 'Video details NOT updated: ' . $write->get_error_message() );
+				$ok        = false;
+			} else {
+				$wrote     = true;
+				$results[] = array( 'ok' => true, 'text' => 'Title, description, tags, category and language updated' );
+				if ( ! empty( $plan['privacy'] ) && 'keep' === $plan['schedule']['mode'] ) {
+					$results[] = array( 'ok' => true, 'text' => 'Visibility set to ' . $plan['privacy'] );
+				}
+				if ( 'now' === $plan['schedule']['mode'] ) {
+					$results[] = array( 'ok' => true, 'text' => 'Made public on YouTube (live now)' );
+				} elseif ( 'set' === $plan['schedule']['mode'] ) {
+					$results[] = array( 'ok' => true, 'text' => 'Scheduled for ' . $plan['schedule']['label'] . ' — not live yet' );
+				} elseif ( ! empty( $plan['outcome']['kind'] ) && 'keep_scheduled' === $plan['outcome']['kind'] ) {
+					$results[] = array( 'ok' => true, 'text' => 'Still scheduled for ' . $plan['outcome']['label'] . ' — not live yet' );
+				}
+			}
+		}
+
+		// 3. Playlist when requested. Still runs after a skipped write (playlist-only
+		// retry). Skipped only when a needed video write failed.
+		$playlist_id_out = '';
+		if ( ( $ok || ! $needs_write ) && 'none' !== $plan['playlist']['mode'] ) {
 			$pl_id    = $plan['playlist']['id'] ?? '';
 			$pl_title = $plan['playlist']['title'];
 			$pl_fresh = false;
@@ -405,10 +426,13 @@ class TW_Plan {
 					$ok        = false;
 					$pl_id     = '';
 				} else {
-					$pl_id     = $created['id'];
-					$pl_fresh  = true;
-					$results[] = array( 'ok' => true, 'text' => 'Created playlist "' . $pl_title . '"' );
+					$pl_id           = $created['id'];
+					$playlist_id_out = $pl_id;
+					$pl_fresh        = true;
+					$results[]       = array( 'ok' => true, 'text' => 'Created playlist "' . $pl_title . '"' );
 				}
+			} else {
+				$playlist_id_out = $pl_id;
 			}
 			if ( $pl_id ) {
 				// Fresh playlists often 404 on playlistItems for a second; skip membership check + retry.
@@ -432,9 +456,13 @@ class TW_Plan {
 				$message = 'Published and live on YouTube. A backup of the old details was saved first.';
 			} elseif ( in_array( $outcome['kind'], array( 'scheduled', 'keep_scheduled' ), true ) ) {
 				$message = 'Details published. Scheduled for ' . $outcome['label'] . ' — not live yet. A backup of the old details was saved first.';
+			} elseif ( ! $needs_write && 'none' !== $plan['playlist']['mode'] ) {
+				$message = 'Playlist updated. Listing details were already on YouTube.';
 			} else {
 				$message = 'Details published. Visibility and schedule were left as they were. A backup of the old details was saved first.';
 			}
+		} elseif ( $wrote || ( ! $needs_write && $playlist_id_out ) ) {
+			$message = 'Listing is on YouTube, but the playlist step failed. Re-run Review → Publish with Go live set to "Leave as is" to finish the playlist (about 50 API units).';
 		} else {
 			$message = 'Some steps failed. See below. A backup of the old details was saved first.';
 		}
@@ -448,6 +476,10 @@ class TW_Plan {
 			'backup'   => $backup,
 			'message'  => $message,
 		);
+		if ( $playlist_id_out ) {
+			$out['playlist_id']    = $playlist_id_out;
+			$out['playlist_title'] = $plan['playlist']['title'] ?? '';
+		}
 		if ( $wrote && ! is_wp_error( $write ) && is_array( $write ) ) {
 			$out['video'] = $write;
 		}

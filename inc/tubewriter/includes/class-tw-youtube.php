@@ -494,7 +494,9 @@ class TW_YouTube {
 			}
 		}
 
-		$attempts = $fresh ? 4 : 1;
+		// Fresh playlists need more wait/retries; existing ones get a short retry on
+		// playlistNotFound / transient backend errors only.
+		$attempts = $fresh ? 4 : 3;
 		$delay    = 1; // seconds between retries (doubles each time)
 		$last     = null;
 		for ( $i = 0; $i < $attempts; $i++ ) {
@@ -515,11 +517,26 @@ class TW_YouTube {
 				return 'added';
 			}
 			$last = $data;
-			if ( ! self::is_playlist_not_found( $data ) ) {
+			if ( ! self::is_playlist_add_retryable( $data ) ) {
 				return $data;
 			}
 		}
 		return $last;
+	}
+
+	/**
+	 * @param WP_Error $err
+	 */
+	private static function is_playlist_add_retryable( $err ) {
+		if ( self::is_playlist_not_found( $err ) ) {
+			return true;
+		}
+		if ( ! is_wp_error( $err ) ) {
+			return false;
+		}
+		$data   = $err->get_error_data();
+		$reason = is_array( $data ) ? (string) ( $data['reason'] ?? '' ) : '';
+		return in_array( $reason, array( 'backendError', 'internalError', 'rateLimitExceeded', 'userRateLimitExceeded' ), true );
 	}
 
 	/**

@@ -16,6 +16,7 @@ Tone: self-deprecating, irreverent gamer humor, with authentic tactical and game
 ## Hard rules, no exceptions
 
 - Only describe things the transcript, the starting title, the starting description, or the notes support. Never invent fails, kills, bosses, weapons, vehicles, missions, modes, or player names.
+- If GAME NAME is provided by the creator, use that exact official name in titles, the first description sentence, tags, and hashtags. Do not rename the game, and do not swap in a different title even when the transcript sounds like another game.
 - If the notes disagree with anything else on a fact, trust the notes for that fact in the title and narrative.
 - Never use an em dash or en dash anywhere, in any title, description, tag, hashtag, or chapter. Use a comma, period, colon, or hyphen instead.
 - Game nomenclature: use accurate military and game terminology. Keep ordnance and vehicle references general unless a specific caliber or variant is critical to the match.
